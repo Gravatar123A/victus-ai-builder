@@ -1,6 +1,6 @@
 import { ArrowRight, GitCompare, History as HistoryIcon, Redo2, Undo2 } from 'lucide-react';
 import { useMemo, useState } from 'react';
-import { useApp } from '../../state/app';
+import { useApp, errText } from '../../state/app';
 import { useJob, useJobs } from '../../api/hooks';
 import type { JobSummary } from '../../api/types';
 import { Button, Card, EmptyState, SectionTitle, Spinner, StatusPill } from '../../components/ui';
@@ -11,14 +11,15 @@ import { cn } from '../../lib/cn';
 /**
  * History timeline. The diff compares a job against the one before it, at plan level.
  *
- * Undo/redo snapshots live in the plugin and are applied to the world by a connected player
- * (`/vbuild undo`). The gateway has no undo/redo dispatch yet, so the panel buttons here are
- * intentionally disabled and point players at the in-game command; panel dispatch lands in M5.
+ * Undo/redo snapshots live in the plugin; the gateway dispatches them on behalf of the job's owner
+ * (Milestone 5). Panel buttons below ask the plugin to apply the owner's top undo/redo snapshot to
+ * the world.
  */
 export function HistoryTab({ onOpenLibrary }: { onOpenLibrary(): void }): JSX.Element {
-  const { can, rt } = useApp();
+  const { can, api, toast } = useApp();
   const jobs = useJobs(100);
   const [selected, setSelected] = useState<string | null>(null);
+  const [busy, setBusy] = useState<'undo' | 'redo' | null>(null);
 
   const completed = useMemo(() => (jobs.data ?? []).filter((j) => j.status === 'done' && j.blockCount != null), [jobs.data]);
   const idx = completed.findIndex((j) => j.id === selected);
@@ -36,7 +37,21 @@ export function HistoryTab({ onOpenLibrary }: { onOpenLibrary(): void }): JSX.El
   );
   const materialDelta = useMemo(() => diffMaterials(previousJob.data?.materials ?? null, currentJob.data?.materials ?? null), [previousJob.data, currentJob.data]);
 
-  const canUndo = can('undo') && Boolean(rt.userId);
+  const canUndo = can('undo');
+  const canDispatch = canUndo && Boolean(current) && Boolean(current?.userId);
+
+  async function dispatch(action: 'undo' | 'redo'): Promise<void> {
+    if (!current) return;
+    setBusy(action);
+    try {
+      const res = action === 'undo' ? await api.undoJob(current.id) : await api.redoJob(current.id);
+      toast('success', action === 'undo' ? 'Undo dispatched' : 'Redo dispatched', res.delivered > 0 ? 'Applied by the connected server.' : 'The server is not connected.');
+    } catch (err) {
+      toast('error', `Could not ${action}`, errText(err));
+    } finally {
+      setBusy(null);
+    }
+  }
 
   return (
     <div className="grid gap-4 lg:grid-cols-[minmax(280px,1fr)_minmax(340px,1.3fr)]">
@@ -49,11 +64,15 @@ export function HistoryTab({ onOpenLibrary }: { onOpenLibrary(): void }): JSX.El
               <Button
                 size="sm"
                 variant="ghost"
-                disabled
+                loading={busy === 'undo'}
+                disabled={!canDispatch || busy !== null}
+                onClick={() => void dispatch('undo')}
                 title={
-                  canUndo
-                    ? 'Run /vbuild undo in-game — panel-side undo dispatch arrives in Milestone 5'
-                    : 'You need the undo permission (and a linked Minecraft account)'
+                  canDispatch
+                    ? `Ask the plugin to undo “${current?.prompt.slice(0, 28)}…” as its owner`
+                    : canUndo
+                      ? 'Select a finished build owned by a player to undo'
+                      : 'You need the undo permission'
                 }
               >
                 <Undo2 className="h-3.5 w-3.5" /> Undo
@@ -61,11 +80,15 @@ export function HistoryTab({ onOpenLibrary }: { onOpenLibrary(): void }): JSX.El
               <Button
                 size="sm"
                 variant="ghost"
-                disabled
+                loading={busy === 'redo'}
+                disabled={!canDispatch || busy !== null}
+                onClick={() => void dispatch('redo')}
                 title={
-                  canUndo
-                    ? 'Run /vbuild redo in-game — panel-side redo dispatch arrives in Milestone 5'
-                    : 'You need the undo permission (and a linked Minecraft account)'
+                  canDispatch
+                    ? 'Ask the plugin to redo the most recently undone placement'
+                    : canUndo
+                      ? 'Select a finished build owned by a player to redo'
+                      : 'You need the undo permission'
                 }
               >
                 <Redo2 className="h-3.5 w-3.5" /> Redo
@@ -164,9 +187,8 @@ export function HistoryTab({ onOpenLibrary }: { onOpenLibrary(): void }): JSX.El
             )}
 
             <p className="rounded-lg border border-line bg-bg-muted/40 p-2 text-[11px] text-content-muted">
-              Undo/redo snapshots live in the plugin and are applied to the world by a connected player with
-              <code className="mx-1 rounded bg-bg-base/60 px-1">/vbuild undo</code>. Panel-side dispatch is a Milestone 5
-              deliverable; the Edit tab already shows a side-by-side voxel diff of any two plans.
+              Undo/redo are applied by the plugin to the job owner’s world when you select a finished build and use the
+              buttons above. The Edit tab can also run live, region-targeted edits.
             </p>
           </div>
         )}

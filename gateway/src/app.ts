@@ -16,6 +16,7 @@ import { registerPanelSocket } from './ws/panelSocket.js';
 import { registerHealthRoutes } from './routes/health.js';
 import { registerServerRoutes } from './routes/servers.js';
 import { registerJobRoutes } from './routes/jobs.js';
+import { registerEditRoutes } from './routes/edits.js';
 import { registerLibraryRoutes } from './routes/library.js';
 import { registerUsageRoutes } from './routes/usage.js';
 import { registerConfigRoutes } from './routes/config.js';
@@ -106,6 +107,7 @@ export async function buildApp(options: BuildAppOptions): Promise<AppBundle> {
   await registerHealthRoutes(app, { hub, startedAt });
   await registerServerRoutes(app, { config, hub });
   await registerJobRoutes(app, { hub, jobService });
+  await registerEditRoutes(app, { hub, jobService });
   await registerLibraryRoutes(app);
   await registerUsageRoutes(app, { config });
   await registerConfigRoutes(app, { config });

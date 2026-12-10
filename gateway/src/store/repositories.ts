@@ -229,6 +229,10 @@ export async function setIterations(id: string, iterations: number): Promise<voi
   await query(`UPDATE jobs SET iterations = $2, updated_at = now() WHERE id = $1`, [id, iterations]);
 }
 
+export async function setJobIntent(id: string, intent: string): Promise<void> {
+  await query(`UPDATE jobs SET intent = $2, updated_at = now() WHERE id = $1`, [id, intent]);
+}
+
 export async function decideApproval(id: string, approvedBy: string, approved: boolean): Promise<void> {
   await query(
     `UPDATE jobs SET status = $2, approved_by = $3, approved_at = now(), updated_at = now() WHERE id = $1`,

@@ -17,6 +17,8 @@ const SubmitBody = z.object({
   prompt: z.string().min(1).max(4000),
   world: z.string().optional(),
   anchor: Vec3.optional(),
+  /** Continue/expand an earlier job: its plan is fed to the planner as context. */
+  continueFrom: z.string().optional(),
 });
 
 /** Job submission, inspection, approval and control. */
@@ -39,6 +41,7 @@ export async function registerJobRoutes(app: FastifyInstance, deps: JobRouteDeps
       prompt: parsed.data.prompt,
       world: parsed.data.world,
       anchor: parsed.data.anchor,
+      continueFrom: parsed.data.continueFrom ?? null,
       rateKey: `user:${user.sub}`,
     });
     await recordAudit({ actorType: 'panel_user', actorId: user.sub, action: 'job.submit', serverId: id, jobId: result.jobId });

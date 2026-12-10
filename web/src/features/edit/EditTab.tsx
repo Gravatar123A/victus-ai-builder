@@ -1,13 +1,227 @@
-import { ArrowLeftRight, Boxes, Wand2 } from 'lucide-react';
+import { ArrowLeftRight, Boxes, ScanSearch, Wand2 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { useApp } from '../../state/app';
-import { useJobs, useLibrary } from '../../api/hooks';
-import type { BuildPlan, PlanPreview } from '../../api/types';
-import { Button, Card, EmptyState, SectionTitle, Select, Spinner, StatusPill } from '../../components/ui';
+import { useGatewayConfig, useJob, useJobs, useLibrary, useStageTimeline } from '../../api/hooks';
+import type { Bounds, BuildPlan, PlanPreview, RegionScan } from '../../api/types';
+import { Button, Card, EmptyState, Field, Input, SectionTitle, Select, Spinner, StatusPill, Textarea } from '../../components/ui';
+import { StageTimeline } from '../pipeline/StageTimeline';
 import { Preview3D, type HighlightLayer } from '../preview/Preview3D';
+import { RegionPicker } from '../preview/RegionPicker';
 import { diffPlans } from '../../lib/diff';
-import { planToPreview } from '../../lib/preview';
+import { planToPreview, scanToPreview } from '../../lib/preview';
 import { fullNumber } from '../../lib/format';
+import { cn } from '../../lib/cn';
+
+/**
+ * Edit mode. Two tools share this tab:
+ *  - **Targeted edit** (Milestone 5): pick a region, scan it into the gateway's compact form, then
+ *    describe the change in natural language. The gateway reasons over the scan and dispatches diff
+ *    ops back to the plugin.
+ *  - **Compare two builds**: a plan-level diff of any two jobs/library entries.
+ */
+export function EditTab(): JSX.Element {
+  const { can } = useApp();
+
+  if (!can('edit') && !can('admin')) {
+    return <EmptyState icon={<Boxes className="h-6 w-6" />} title="Edit access required" hint="Ask a server admin to grant you the builder 'edit' permission." />;
+  }
+
+  return (
+    <div className="space-y-4">
+      <TargetedEdit />
+      <ComparePanel />
+    </div>
+  );
+}
+
+// ------------------------------------------------------------------ targeted edit
+
+function TargetedEdit(): JSX.Element {
+  const { api, serverId, can, toast } = useApp();
+  const config = useGatewayConfig();
+  const [bounds, setBounds] = useState<Bounds | null>(null);
+  const [prompt, setPrompt] = useState('');
+  const [world, setWorld] = useState('');
+  const [scan, setScan] = useState<RegionScan | null>(null);
+  const [scanning, setScanning] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [activeJobId, setActiveJobId] = useState<string | null>(null);
+
+  const job = useJob(activeJobId);
+  const { stages, progress } = useStageTimeline(activeJobId);
+  const scanPreview = useMemo(() => scanToPreview(scan), [scan]);
+
+  // A new footprint invalidates the old scan.
+  useEffect(() => setScan(null), [bounds]);
+
+  const volume = bounds ? (Math.abs(bounds.max.x - bounds.min.x) + 1) * (Math.abs(bounds.max.y - bounds.min.y) + 1) * (Math.abs(bounds.max.z - bounds.min.z) + 1) : null;
+
+  async function runScan(): Promise<void> {
+    if (!serverId || !bounds) return;
+    setScanning(true);
+    try {
+      const s = await api.scanRegion(serverId, { world: world || undefined, region: bounds });
+      setScan(s);
+      toast('success', 'Region scanned', `${s.features.length} feature(s) · ${fullNumber(s.stats.solidBlocks)} solid blocks`);
+    } catch (err) {
+      toast('error', 'Could not scan region', err instanceof Error ? err.message : String(err));
+    } finally {
+      setScanning(false);
+    }
+  }
+
+  async function submit(): Promise<void> {
+    if (!serverId || !bounds || !prompt.trim()) return;
+    setSubmitting(true);
+    try {
+      const palette = scan
+        ? { entries: scan.palette.filter((p) => p.key !== '_air' && p.block !== 'minecraft:air').map((p) => ({ id: p.key, block: p.block })) }
+        : undefined;
+      const res = await api.submitEdit(serverId, { prompt: prompt.trim(), world: world || undefined, region: bounds, palette });
+      setActiveJobId(res.jobId);
+      toast('success', 'Edit queued', 'The gateway scans the region, plans the diff and dispatches it.');
+    } catch (err) {
+      toast('error', 'Could not submit edit', err instanceof Error ? err.message : String(err));
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  return (
+    <div className="grid gap-4 xl:grid-cols-[minmax(340px,1fr)_minmax(320px,1.1fr)]">
+      <div className="space-y-4">
+        <Card>
+          <SectionTitle
+            title="Edit an existing build"
+            hint="Pick the footprint to change, scan it, then describe the edit. Only the touched blocks change."
+            right={<StatusPill status={job.data?.status ?? 'queued'} label={job.data ? job.data.status.replace(/_/g, ' ') : 'idle'} dot={Boolean(job.data)} />}
+          />
+          <div className="space-y-3">
+            <Textarea
+              rows={3}
+              placeholder="e.g. replace the stone walls with deepslate bricks and add windows on the north face"
+              value={prompt}
+              onChange={(e) => setPrompt(e.target.value)}
+              onKeyDown={(e) => {
+                if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') void submit();
+              }}
+            />
+            <div className="grid grid-cols-2 gap-3">
+              <Field label="World" hint="optional">
+                <Input value={world} onChange={(e) => setWorld(e.target.value)} placeholder="world" />
+              </Field>
+              <Field label="Target" hint={bounds ? 'region min' : 'pick a region'}>
+                <Input readOnly value={bounds ? `${bounds.min.x}, ${bounds.min.y}, ${bounds.min.z}` : '—'} className="font-mono text-xs" />
+              </Field>
+            </div>
+            <div className="flex items-center justify-between">
+              <label className="flex items-center gap-2 text-xs text-content-muted">
+                <ScanSearch className="h-3.5 w-3.5" /> {scan ? `${scan.features.length} feature(s) detected` : 'Scan before editing for best results'}
+              </label>
+              <div className="flex gap-2">
+                <Button variant="subtle" size="sm" loading={scanning} disabled={!bounds || !can('view')} onClick={runScan}>
+                  Scan region
+                </Button>
+                <Button variant="accent" loading={submitting} disabled={!bounds || !prompt.trim() || !can('edit')} onClick={submit}>
+                  <Wand2 className="h-3.5 w-3.5" />
+                  Apply edit
+                </Button>
+              </div>
+            </div>
+            {!can('edit') && <p className="text-[11px] text-amber-300">Your panel role is read-only for this server.</p>}
+            {volume != null && (
+              <p className="text-[11px] text-content-muted">
+                Region volume: <span className="font-mono">{fullNumber(volume)}</span> blocks
+              </p>
+            )}
+          </div>
+        </Card>
+
+        <Card>
+          <SectionTitle title="Region" hint="Drag to pick the footprint to edit; the anchor is its min corner." />
+          <RegionPicker
+            value={bounds}
+            onChange={setBounds}
+            worldMinY={config.data?.behaviour.worldMinY ?? -64}
+            worldMaxY={config.data?.behaviour.worldMaxY ?? 320}
+          />
+          {bounds && (
+            <Button variant="subtle" size="sm" className="mt-2" onClick={() => setBounds(null)}>
+              Clear region
+            </Button>
+          )}
+        </Card>
+      </div>
+
+      <div className="space-y-4">
+        <Card>
+          <SectionTitle
+            title="Scanned structure"
+            hint={scan ? `${scan.features.length} semantic feature(s) the editor will target.` : 'Scan the region to see what the AI sees.'}
+            right={scan ? <StatusPill status={scan.overhangs.length ? 'warning' : 'ok'} label={scan.overhangs.length ? `${scan.overhangs.length} floating` : 'clean'} /> : undefined}
+          />
+          {!scan ? (
+            <EmptyState icon={<ScanSearch className="h-6 w-6" />} title="Nothing scanned" hint="Draw a region and hit “Scan region” to serialize it into the compact editor context." />
+          ) : (
+            <div className="space-y-3">
+              <div className="grid grid-cols-3 gap-2 text-center">
+                <Stat label="Blocks" value={fullNumber(scan.stats.solidBlocks)} />
+                <Stat label="Height" value={String(scan.stats.height)} />
+                <Stat label="Unloaded" value={fullNumber(scan.stats.unloadedColumns)} />
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {scan.features.length === 0 ? (
+                  <span className="text-xs text-content-muted">No semantic features detected.</span>
+                ) : (
+                  scan.features.map((f) => (
+                    <span key={f.id} className={cn('vb-chip', FEATURE_TONE[f.kind] ?? 'border-line text-content-muted')} title={f.detail ?? f.kind}>
+                      {f.id}
+                      {f.face ? <span className="ml-1 opacity-60">{f.face}</span> : null}
+                    </span>
+                  ))
+                )}
+              </div>
+              <div className="h-[300px]">
+                <Preview3D preview={scanPreview} className="h-full" />
+              </div>
+            </div>
+          )}
+        </Card>
+
+        <Card>
+          <SectionTitle title="Pipeline" hint="Live stage events for the latest edit." right={activeJobId ? <span className="font-mono text-[11px] text-content-muted">{activeJobId.slice(0, 8)}</span> : undefined} />
+          {activeJobId ? (
+            <StageTimeline stages={stages} progress={progress} active />
+          ) : (
+            <p className="py-6 text-center text-xs text-content-muted">Submit an edit and its scan → diff → verify stages appear here.</p>
+          )}
+        </Card>
+      </div>
+    </div>
+  );
+}
+
+function Stat({ label, value }: { label: string; value: string }): JSX.Element {
+  return (
+    <div className="rounded-xl border border-line bg-bg-muted/40 p-2">
+      <p className="text-[10px] uppercase tracking-wide text-content-muted">{label}</p>
+      <p className="mt-0.5 font-mono text-sm">{value}</p>
+    </div>
+  );
+}
+
+const FEATURE_TONE: Record<string, string> = {
+  floor: 'border-stone-500/40 text-stone-300',
+  roof: 'border-amber-500/40 text-amber-300',
+  wall: 'border-sky-500/40 text-sky-300',
+  windows: 'border-cyan-500/40 text-cyan-300',
+  door: 'border-violet-500/40 text-violet-300',
+  missing_lighting: 'border-amber-500/40 text-amber-300',
+  symmetry: 'border-amber-500/40 text-amber-300',
+  overhang: 'border-red-500/40 text-red-300',
+};
+
+// ------------------------------------------------------------------ compare two builds
 
 type SourceKind = 'job' | 'library';
 interface Source {
@@ -44,13 +258,7 @@ function usePlanSource(source: Source | null): PlanSourceData {
   return data;
 }
 
-/**
- * Review & diff. Compare any two plans (finished jobs or saved library builds) and highlight the
- * added / removed voxel cells. Edit *execution* — the region serializer, selectors and critic loop —
- * lands in Milestone 5; this tab is the read-only side of it.
- */
-export function EditTab(): JSX.Element {
-  const { can } = useApp();
+function ComparePanel(): JSX.Element {
   const jobs = useJobs(100);
   const library = useLibrary();
   const [sourceA, setSourceA] = useState<Source | null>(null);
@@ -78,10 +286,6 @@ export function EditTab(): JSX.Element {
   );
 
   const dirty = diff.addedSections.length + diff.removedSections.length + diff.changedSections.length + diff.paletteAdded.length + diff.paletteRemoved.length + diff.paletteChanged.length;
-
-  if (!can('edit') && !can('admin')) {
-    return <EmptyState icon={<Boxes className="h-6 w-6" />} title="Edit access required" hint="Ask a server admin to grant you the builder 'edit' permission." />;
-  }
 
   return (
     <div className="space-y-4">
@@ -137,8 +341,8 @@ export function EditTab(): JSX.Element {
                 </div>
               </div>
               <p className="rounded-lg border border-line bg-bg-muted/40 p-2 text-[11px] text-content-muted">
-                Voxel-level edits with selectors and the post-placement critic loop arrive in Milestone 5. This view is
-                computed from the gateway’s structural preview, so large builds are sampled.
+                This view is computed from the gateway’s structural preview, so large builds are sampled. Real region
+                edits run through the scanner above.
               </p>
             </div>
           )}

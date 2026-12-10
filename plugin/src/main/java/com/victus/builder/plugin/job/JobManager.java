@@ -38,11 +38,32 @@ public final class JobManager {
     private BuildJob active;
     private BossBar bar;
     private int ticksSinceCheckpoint;
+    private volatile java.util.function.Consumer<BuildJob> completionHook;
 
     public JobManager(Plugin plugin, BuilderConfig config, UndoService undoService) {
         this.plugin = plugin;
         this.config = config;
         this.undoService = undoService;
+    }
+
+    /**
+     * Register a callback invoked (on the server thread) whenever a job ends — completed, cancelled
+     * or stopped. The plugin uses it to report {@code job.result} back to the gateway.
+     */
+    public void setCompletionHook(java.util.function.Consumer<BuildJob> hook) {
+        this.completionHook = hook;
+    }
+
+    private void onJobEnded(BuildJob job) {
+        java.util.function.Consumer<BuildJob> hook = completionHook;
+        if (hook == null) {
+            return;
+        }
+        try {
+            hook.accept(job);
+        } catch (RuntimeException e) {
+            plugin.getLogger().warning("job completion hook failed for " + job.id() + ": " + e.getMessage());
+        }
     }
 
     public void setConfig(BuilderConfig config) {
@@ -228,6 +249,7 @@ public final class JobManager {
             plugin.getLogger().info("BUILD done job=" + job.id() + " owner=" + job.ownerName()
                     + " blocks=" + job.totalBlocks() + " world=" + job.world().getName());
         }
+        onJobEnded(job);
         startNextIfIdle();
     }
 
@@ -240,6 +262,7 @@ public final class JobManager {
             removeBar();
             active = null;
             notifyOwner(job, Text.warn("Build cancelled."));
+            onJobEnded(job);
             startNextIfIdle();
             return true;
         }
@@ -262,6 +285,7 @@ public final class JobManager {
             active.state(BuildJob.State.CANCELLED);
             clearJournal(active);
             notifyOwner(active, Text.warn("Build stopped by an administrator."));
+            onJobEnded(active);
             active = null;
         }
         removeBar();

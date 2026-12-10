@@ -31,6 +31,7 @@ const EnvSchema = z.object({
   ADMIN_APPROVAL_ABOVE_BLOCKS: z.coerce.number().int().nonnegative().default(250_000),
   MAX_BLOCKS_PER_JOB: z.coerce.number().int().positive().default(2_000_000),
   AUTOFIX_ITERATIONS: z.coerce.number().int().nonnegative().default(2),
+  REGION_SCAN_TIMEOUT_MS: z.coerce.number().int().positive().default(15_000),
 
   PRICE_INPUT_PER_M_USD: z.coerce.number().nonnegative().default(0.28),
   PRICE_OUTPUT_PER_M_USD: z.coerce.number().nonnegative().default(0.42),
@@ -86,6 +87,7 @@ function buildConfig(env: NodeJS.ProcessEnv) {
       adminApprovalAboveBlocks: e.ADMIN_APPROVAL_ABOVE_BLOCKS,
       maxBlocksPerJob: e.MAX_BLOCKS_PER_JOB,
       autofixIterations: e.AUTOFIX_ITERATIONS,
+      regionScanTimeoutMs: e.REGION_SCAN_TIMEOUT_MS,
     },
     pricing,
     logLevel: e.LOG_LEVEL,

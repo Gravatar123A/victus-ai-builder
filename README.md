@@ -32,18 +32,22 @@ tokens) and panel users (panel-signed JWT), runs the full AI pipeline (intent ro
 parallel section builders → validate → estimate → preview → execute → verify/critic), enforces quotas
 and the monthly cost cap, records an audit log, and relays live stage events to the panel. Deployment
 artifacts are in place: `docker-compose.yml` (gateway + postgres + redis + caddy), `gateway/Dockerfile`,
-`deploy/Caddyfile` and `spec/openapi.yaml`. The gateway has **81 offline vitest tests** (including a
+`deploy/Caddyfile` and `spec/openapi.yaml`. The gateway has **99 offline vitest tests** (including a
 mocked-LLM end-to-end pipeline test) and a clean typecheck.
 
 Earlier milestones remain green: the Paper-free plugin core, executor, undo/redo, preview, NBT codec
-and `.schem` reader/writer are covered by **128 offline plugin tests**, and the Paper glue compiles
+and `.schem` reader/writer are covered by **137 offline plugin tests**, and the Paper glue compiles
 against `paper-api:1.21.11-R0.1-SNAPSHOT`.
 
-**Honest boundary:** the gateway has **no** edit-dispatch, undo or redo REST routes yet — undo/redo
-runs in game via `/vbuild undo|redo`, so the History tab gates those buttons. Edit execution is
-Milestone 5.
+**Milestone 5 (edit mode) is landed:** targeted diff edits run over the plugin's outbound socket. The
+gateway asks the plugin for a compact `region.request` scan, the Editor agent returns selector-based
+diff ops dispatched as `edit.apply`, and the post-placement critic loop (`region.result` →
+`JobService.runCritic` → `plan.apply` fixes, bounded by `AUTOFIX_ITERATIONS`) auto-refines builds.
+`POST /api/v1/servers/{id}/scan` and `/edit`, plus `/api/v1/jobs/{jobId}/undo|redo`, back the panel's
+Edit and History tabs; `continueFrom` on job submission feeds the previous plan back to the planner.
 
-Next: **Milestone 5** — edit mode + verification/critic loop. See
+Next: **Milestone 6** — polished install/user guides, a 30-prompt eval set + rubric, example configs
+and hardening. See
 [`docs/MILESTONES.md`](docs/MILESTONES.md), [`docs/gateway.md`](docs/gateway.md),
 [`docs/DEFAULTS.md`](docs/DEFAULTS.md) and
 [`docs/plugin-gateway-protocol.md`](docs/plugin-gateway-protocol.md).

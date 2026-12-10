@@ -48,9 +48,10 @@ mapping: [`PermissionMapping.md`](./PermissionMapping.md).
 
 ## Honesty notes
 
-- **Undo/redo and targeted edit execution are M5.** The gateway has no dispatch route for them yet,
-  so the UI gates those controls and points at `/vbuild undo|redo` in game. These patches do not add
-  fake endpoints.
+- **Undo/redo and targeted edit execution are live (M5).** The UI dispatches
+  `POST /api/v1/jobs/{jobId}/undo|redo` and `POST /api/v1/servers/{id}/scan` + `/edit` through the
+  gateway, which relays them to the plugin over its outbound socket. `/vbuild undo|redo` still works
+  in game.
 - **No new daemon plumbing.** Install/update reuses `files/pull` + `files/write`, exactly like the
   panel's existing plugin installer.
 - **PHP is unverified locally** (no PHP runtime in this environment); the controllers are written to

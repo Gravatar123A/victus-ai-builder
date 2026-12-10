@@ -12,12 +12,13 @@ info:
     ## WebSocket endpoints
     - `GET /ws/server` — game servers dial out and stay connected. Auth: `Authorization: Bearer
       <per-server-token>` (or `?token=`). Messages use the v1 envelope documented in
-      `docs/plugin-gateway-protocol.md` (`hello`, `heartbeat`, `plan.apply`, `job.cancel`,
-      `stop_all`, `config.reload`, `ping`/`pong`, and the plugin→gateway `job.accepted`,
-      `job.progress`, `job.result`).
+      `docs/plugin-gateway-protocol.md` (`hello`, `heartbeat`, `plan.apply`, `edit.apply`,
+      `region.request`, `history.undo`/`history.redo`, `job.cancel`, `stop_all`, `config.reload`,
+      `ping`/`pong`, and the plugin→gateway `job.accepted`, `job.progress`, `region.result`,
+      `history.result`, `job.result`).
     - `GET /ws/panel?serverId=<id>` — panel UI. Auth: `Authorization: Bearer <jwt>` (or `?token=`).
       The client may send `{"type":"subscribe","serverId":...}` / `unsubscribe` / `ping`; the
-      gateway pushes `stage`, `job.progress`, `job.result`, `job.awaiting_approval`,
+      gateway pushes `stage`, `job.progress`, `job.result`, `history.result`, `job.awaiting_approval`,
       `job.cancelled` and `jobs.stopped` events for subscribed servers.
 servers:
   - url: https://ai-builder.victus.example
@@ -75,6 +76,69 @@ components:
         min: { $ref: '#/components/schemas/Vec3' }
         max: { $ref: '#/components/schemas/Vec3' }
       additionalProperties: false
+    Palette:
+      type: object
+      required: [entries]
+      properties:
+        name: { type: string }
+        entries:
+          type: array
+          items:
+            type: object
+            required: [id, block]
+            properties:
+              id: { type: string }
+              block: { type: string }
+    RegionScan:
+      type: object
+      description: |
+        Compact, palette-indexed serialization of a real region (Milestone 5). Produced by the plugin
+        and consumed by the Editor/Critic. `layers` are run-length encoded (`"count:index,..."`, x
+        fastest then z); `features`/`overhangs` are relative to `origin`.
+      required: [origin, size, palette, layers, features, overhangs, stats]
+      properties:
+        origin: { $ref: '#/components/schemas/Vec3', description: Absolute world minimum of the scan. }
+        size: { $ref: '#/components/schemas/Vec3' }
+        palette:
+          type: array
+          items:
+            type: object
+            required: [key, block]
+            properties:
+              key: { type: string }
+              block: { type: string }
+        layers:
+          type: array
+          items:
+            type: object
+            required: [y, rle]
+            properties:
+              y: { type: integer }
+              rle: { type: string }
+        features:
+          type: array
+          items:
+            type: object
+            required: [kind, id, bounds]
+            properties:
+              kind: { type: string, examples: [wall, roof, windows, door, missing_lighting, symmetry] }
+              id: { type: string }
+              face: { type: [string, 'null'] }
+              bounds: { $ref: '#/components/schemas/Bounds' }
+              height: { type: [integer, 'null'] }
+              detail: { type: [string, 'null'] }
+        overhangs:
+          type: array
+          items: { $ref: '#/components/schemas/Vec3' }
+        stats:
+          type: object
+          required: [solidBlocks, dominantKey, height, unloadedColumns]
+          properties:
+            solidBlocks: { type: integer }
+            dominantKey: { type: string }
+            height: { type: integer }
+            floorY: { type: [integer, 'null'] }
+            unloadedColumns: { type: integer }
     Error:
       type: object
       required: [error]
@@ -360,6 +424,66 @@ paths:
                 properties:
                   delivered: { type: integer, minimum: 0 }
 
+  /api/v1/servers/{id}/scan:
+    post:
+      tags: [jobs]
+      parameters: [{ $ref: '#/components/parameters/ServerId' }]
+      summary: Scan a live region into the compact palette-indexed form (needs `view`).
+      description: Dispatches `region.request` to the plugin and waits for `region.result`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [region]
+              properties:
+                world: { type: string }
+                region: { $ref: '#/components/schemas/Bounds' }
+                palette: { $ref: '#/components/schemas/Palette' }
+      responses:
+        '200':
+          description: The scan.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [scan]
+                properties: { scan: { $ref: '#/components/schemas/RegionScan' } }
+        '422': { $ref: '#/components/responses/Quota' }
+
+  /api/v1/servers/{id}/edit:
+    post:
+      tags: [jobs]
+      parameters: [{ $ref: '#/components/parameters/ServerId' }]
+      summary: Submit a targeted diff edit against a region (needs `edit`).
+      description: |
+        The gateway scans `region`, runs the Editor agent, and dispatches the resulting diff ops to
+        the plugin as `edit.apply` (anchor = the scanned region's absolute minimum).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [prompt, region]
+              properties:
+                prompt: { type: string, minLength: 1, maxLength: 4000 }
+                world: { type: string }
+                region: { $ref: '#/components/schemas/Bounds' }
+                palette: { $ref: '#/components/schemas/Palette' }
+      responses:
+        '202':
+          description: Accepted; follow via REST/WS.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  jobId: { type: string, format: uuid }
+                  accepted: { type: boolean }
+        '429': { $ref: '#/components/responses/Quota' }
+
   /api/v1/servers/{id}/jobs:
     post:
       tags: [jobs]
@@ -376,6 +500,7 @@ paths:
                 prompt: { type: string, minLength: 1, maxLength: 4000 }
                 world: { type: string }
                 anchor: { $ref: '#/components/schemas/Vec3' }
+                continueFrom: { type: string, format: uuid, description: Continue/expand an earlier job; its plan is fed to the planner as context. }
       responses:
         '202':
           description: Accepted; follow via REST/WS.
@@ -467,6 +592,38 @@ paths:
       parameters: [{ $ref: '#/components/parameters/JobId' }]
       summary: Cancel a job (own job, or admin).
       responses: { '200': { description: OK } }
+  /api/v1/jobs/{jobId}/undo:
+    post:
+      tags: [jobs]
+      parameters: [{ $ref: '#/components/parameters/JobId' }]
+      summary: Undo a job's placement on the plugin, as its owner (needs `undo`).
+      responses:
+        '200':
+          description: Dispatched to the plugin.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean }
+                  delivered: { type: integer, minimum: 0 }
+                  player: { type: string }
+  /api/v1/jobs/{jobId}/redo:
+    post:
+      tags: [jobs]
+      parameters: [{ $ref: '#/components/parameters/JobId' }]
+      summary: Redo the most recently undone placement (needs `undo`).
+      responses:
+        '200':
+          description: Dispatched to the plugin.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean }
+                  delivered: { type: integer, minimum: 0 }
+                  player: { type: string }
 
   /api/v1/servers/{id}/stop:
     post:

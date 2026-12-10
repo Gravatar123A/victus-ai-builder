@@ -10,7 +10,8 @@ secrets/
 
 # --- Java / Gradle ---
 .gradle/
-build/
+# Anchor to the plugin's output dir so source folders named `build/` are not ignored.
+/plugin/build/
 out/
 bin/
 *.class

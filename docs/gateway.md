@@ -127,6 +127,7 @@ cd gateway && npm test          # vitest, 78 tests, fully offline
 - Multi-replica WS via Redis pub/sub (single replica today).
 - Redis-backed durable job queue with worker_leases (jobs currently run in-process per gateway).
 - The panel UI itself and the Laravel integration (Milestone 4).
-- The region serializer / semantic feature detector that feed edit mode (Milestone 5); the editor
-  agent and `runEdit` path exist, and the critic loop is wired, but the compact region context
-  producer lands with M5.
+- Real region scans (Milestone 5) — **now landed**: `gateway/src/dsl/scan.ts` mirrors the plugin's
+  compact `RegionScan`, `POST /servers/{id}/scan` round-trips `region.request`/`region.result`, the
+  Editor runs over that context, and the critic loop dispatches `plan.apply` fixes. See
+  [`plugin-gateway-protocol.md`](./plugin-gateway-protocol.md).

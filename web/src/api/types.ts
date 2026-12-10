@@ -196,6 +196,71 @@ export interface JobEvent {
   createdAt: string;
 }
 
+// --- Milestone 5: compact region scans, edits + history dispatch -------------
+
+/**
+ * A compact, palette-indexed scan of a real region, produced by the plugin (Milestone 5). All
+ * coordinates are relative to `origin` (except `origin` itself); `layers` are run-length encoded
+ * (`"count:index,..."`, x fastest then z).
+ */
+export interface ScanPaletteEntry {
+  key: string;
+  block: string;
+}
+
+export interface ScanLayer {
+  y: number;
+  rle: string;
+}
+
+export interface ScanFeature {
+  kind: string;
+  id: string;
+  face?: string | null;
+  bounds: Bounds;
+  height?: number | null;
+  detail?: string | null;
+}
+
+export interface ScanStats {
+  solidBlocks: number;
+  dominantKey: string;
+  height: number;
+  floorY: number | null;
+  unloadedColumns: number;
+}
+
+export interface RegionScan {
+  origin: Vec3;
+  size: Vec3;
+  palette: ScanPaletteEntry[];
+  layers: ScanLayer[];
+  features: ScanFeature[];
+  overhangs: Vec3[];
+  stats: ScanStats;
+}
+
+/** Body for `POST /api/v1/servers/{id}/scan`. */
+export interface ScanRequest {
+  world?: string;
+  region: Bounds;
+  palette?: { entries: PaletteEntry[] };
+}
+
+/** Body for `POST /api/v1/servers/{id}/edit` — a targeted diff against a live region. */
+export interface EditRequest {
+  prompt: string;
+  world?: string;
+  region: Bounds;
+  palette?: { entries: PaletteEntry[] };
+}
+
+export interface HistoryActionResult {
+  ok: boolean;
+  delivered: number;
+  player: string;
+}
+
 // --- WebSocket envelope (docs/plugin-gateway-protocol.md + panelSocket.ts) ---
 
 export interface PanelWsMessage {

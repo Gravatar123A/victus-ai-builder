@@ -10,7 +10,11 @@ import type { Agents } from '../pipeline/agents.js';
 import type { Orchestrator } from '../pipeline/orchestrator.js';
 import type { EmitFn, StageEvent } from '../pipeline/events.js';
 import { buildPlanPreview } from '../dsl/preview.js';
-import type { BuildOp, BuildPlan, Vec3 } from '../dsl/types.js';
+import { estimateBlocks } from '../dsl/estimate.js';
+import { editContextFromScan, featureSummary, isRegionScan, relativeBounds, scanBounds, type RegionScan } from '../dsl/scan.js';
+import { priorPlanContext } from '../dsl/context.js';
+import { hashPrompt } from '../dsl/compose.js';
+import type { Bounds, BuildOp, BuildPlan, Palette, Vec3 } from '../dsl/types.js';
 import {
   addJobUsage,
   appendJobEvent,
@@ -21,10 +25,11 @@ import {
   savePreview,
   saveSpec,
   setIterations,
+  setJobIntent,
   updateJobStatus,
   type JobRow,
 } from '../store/repositories.js';
-import { badRequest, quotaExceeded, GatewayError } from '../errors.js';
+import { badRequest, failedJob, quotaExceeded, GatewayError } from '../errors.js';
 
 export interface JobServiceDeps {
   config: Config;
@@ -44,17 +49,41 @@ interface JobSeed {
   anchor: Vec3;
   lease: ConcurrencyLease | null;
   parentId: string | null;
+  kind: 'build' | 'edit';
 }
 
 interface PreparedJob extends JobSeed {
   plan: BuildPlan;
   iterations: number;
+  /** The latest scan of this job's placed region, when one was reported. */
+  scan?: RegionScan | null;
+}
+
+interface PendingScan {
+  resolve: (scan: RegionScan) => void;
+  reject: (err: Error) => void;
+  timer: NodeJS.Timeout;
 }
 
 export interface SubmitResult {
   jobId: string;
   accepted: boolean;
   reason?: string;
+}
+
+export interface EditSubmitInput {
+  serverId: string;
+  userId?: string | null;
+  username?: string | null;
+  prompt: string;
+  world?: string;
+  /** Absolute box to edit. Required unless a pre-fetched `scan` is supplied. */
+  region?: Bounds;
+  /** Optional palette keys to seed the scan with (keeps the build's own vocabulary). */
+  palette?: Palette;
+  /** A scan the caller already has (e.g. captured from a previous job). */
+  scan?: RegionScan;
+  rateKey: string;
 }
 
 /**
@@ -66,6 +95,8 @@ export class JobService {
   private readonly prepared = new Map<string, PreparedJob>();
   /** fixJobId → parentId, so critic fix jobs route back to their parent. */
   private readonly fixParents = new Map<string, string>();
+  /** In-flight `region.request` round-trips, keyed by request id. */
+  private readonly pendingScans = new Map<string, PendingScan>();
 
   constructor(private readonly deps: JobServiceDeps) {}
 
@@ -78,6 +109,8 @@ export class JobService {
     prompt: string;
     world?: string;
     anchor?: Vec3;
+    /** Continue/expand an earlier build: its plan is fed to the planner as context. */
+    continueFrom?: string | null;
     rateKey: string;
   }): Promise<SubmitResult> {
     const { config } = this.deps;
@@ -126,7 +159,8 @@ export class JobService {
       world: input.world ?? '',
       anchor: input.anchor ?? { x: 0, y: 0, z: 0 },
       lease,
-      parentId: null,
+      parentId: input.continueFrom ?? null,
+      kind: 'build',
     });
 
     return { jobId, accepted: true };
@@ -137,6 +171,16 @@ export class JobService {
     const emit = this.emitter(input.serverId, input.jobId);
     try {
       await updateJobStatus(input.jobId, 'planning');
+      let context = '';
+      if (input.parentId) {
+        const parent = await getJob(input.parentId).catch(() => null);
+        if (parent?.plan) {
+          context = priorPlanContext(parent.plan);
+          emit({ type: 'stage', stage: 'planning', status: 'info', detail: `continuing from ${input.parentId}` });
+        } else {
+          emit({ type: 'stage', stage: 'planning', status: 'warning', detail: 'continue target not found; planning fresh' });
+        }
+      }
       const output = await this.deps.orchestrator.runBuild({
         jobId: input.jobId,
         prompt: input.prompt,
@@ -144,7 +188,7 @@ export class JobService {
         world: input.world,
         userId: input.userId ?? undefined,
         emit,
-        context: '',
+        context,
       });
       await saveSpec(input.jobId, output.spec);
       const preview = buildPlanPreview(output.plan);
@@ -176,6 +220,216 @@ export class JobService {
     } catch (err) {
       await this.fail(input.jobId, input.serverId, err, input.lease);
     }
+  }
+
+  // ------------------------------------------------------------------ edit mode + scans
+
+  /**
+   * Submit a targeted edit against a real region. The gateway asks the plugin for a fresh compact
+   * scan of `region`, runs the editor agent, and dispatches the resulting diff ops back as
+   * `edit.apply`. Admission (rate/quota/concurrency) mirrors {@link submitBuild}.
+   */
+  async submitEdit(input: EditSubmitInput): Promise<SubmitResult> {
+    const { config } = this.deps;
+    if (!input.prompt?.trim()) {
+      throw badRequest('prompt is required');
+    }
+    if (!input.scan && !input.region) {
+      throw badRequest('region (or a pre-fetched scan) is required');
+    }
+    const rate = await checkRate(input.rateKey, config.quotas.rateLimitRpm);
+    if (!rate.allowed) {
+      throw quotaExceeded('rate limit exceeded; slow down', { resetSeconds: rate.resetSeconds });
+    }
+    const quota = await checkQuota({
+      userId: input.userId ?? null,
+      serverId: input.serverId,
+      monthlyTokensPerUser: config.quotas.monthlyTokensPerUser,
+      monthlyTokensPerServer: config.quotas.monthlyTokensPerServer,
+      monthlyCostUsd: config.quotas.monthlyCostUsd,
+    });
+    if (!quota.allowed) {
+      throw quotaExceeded(quota.reason ?? 'quota exceeded', quota);
+    }
+    const lease = await acquireConcurrency(input.serverId, {
+      perServer: config.quotas.maxConcurrentPerServer,
+      global: config.quotas.maxConcurrentGlobal,
+    });
+    if (!lease) {
+      throw quotaExceeded('this server already has the maximum number of concurrent jobs');
+    }
+
+    const jobId = randomUUID();
+    await createJob({
+      id: jobId,
+      serverId: input.serverId,
+      userId: input.userId ?? null,
+      username: input.username ?? null,
+      prompt: input.prompt,
+    });
+    await setJobIntent(jobId, 'modify');
+
+    const anchor = input.scan?.origin ?? input.region?.min ?? { x: 0, y: 0, z: 0 };
+    void this.runEditJob(
+      {
+        jobId,
+        serverId: input.serverId,
+        userId: input.userId ?? null,
+        username: input.username ?? null,
+        prompt: input.prompt,
+        world: input.world ?? '',
+        anchor,
+        lease,
+        parentId: null,
+        kind: 'edit',
+      },
+      { scan: input.scan, region: input.region, palette: input.palette },
+    );
+    return { jobId, accepted: true };
+  }
+
+  private async runEditJob(
+    seed: JobSeed,
+    source: { scan?: RegionScan; region?: Bounds; palette?: Palette },
+  ): Promise<void> {
+    const { hub, logger } = this.deps;
+    const emit = this.emitter(seed.serverId, seed.jobId);
+    try {
+      await updateJobStatus(seed.jobId, 'planning');
+
+      let scan = source.scan ?? null;
+      if (!scan) {
+        if (!source.region) {
+          throw badRequest('region (or a pre-fetched scan) is required');
+        }
+        emit({ type: 'stage', stage: 'routing', status: 'running', detail: 'scanning region' });
+        scan = await this.requestRegionScan(seed.serverId, source.region, source.palette ?? null, seed.world);
+        emit({ type: 'stage', stage: 'routing', status: 'ok', detail: featureSummary(scan) });
+      }
+
+      const ctx = editContextFromScan(scan);
+      const out = await this.deps.orchestrator.runEdit({
+        jobId: seed.jobId,
+        prompt: seed.prompt,
+        region: ctx.region,
+        palette: ctx.palette,
+        features: ctx.features,
+        layerSlices: ctx.layerSlices,
+        userId: seed.userId ?? undefined,
+        emit,
+      });
+
+      const editPlan: BuildPlan = {
+        dsl: 'victus-build-dsl',
+        version: '1.0',
+        meta: { name: 'edit', intent: 'modify', promptHash: hashPrompt(seed.prompt) },
+        anchor: scan.origin,
+        ...(seed.world ? { world: seed.world } : {}),
+        bounds: scanBounds(scan),
+        palette: ctx.palette,
+        ops: out.ops,
+      };
+      const estimate = estimateBlocks(editPlan, this.deps.config.behaviour.maxBlocksPerJob);
+      await savePlan(seed.jobId, editPlan, estimate.blocks, estimate.materials);
+      await savePreview(seed.jobId, buildPlanPreview(editPlan));
+
+      const prepared: PreparedJob = { ...seed, plan: editPlan, iterations: 0, scan };
+      this.prepared.set(seed.jobId, prepared);
+
+      emit({
+        type: 'stage',
+        stage: 'previewing',
+        status: 'ok',
+        detail: `${out.ops.length} diff op(s)`,
+        data: { ops: out.ops.length, targets: out.targets, notes: out.notes, costUsd: out.costUsd },
+      });
+
+      const delivered = hub.sendToServer(seed.serverId, {
+        type: 'edit.apply',
+        id: seed.jobId,
+        prompt: seed.prompt,
+        player: seed.userId,
+        name: seed.username,
+        world: seed.world,
+        anchor: scan.origin,
+        bounds: relativeBounds(scan),
+        palette: ctx.palette,
+        ops: out.ops,
+      });
+      if (delivered === 0) {
+        await this.fail(seed.jobId, seed.serverId, new GatewayError('plugin_offline', 'the game server is not connected'), seed.lease);
+        return;
+      }
+      await updateJobStatus(seed.jobId, 'executing');
+      emit({ type: 'stage', stage: 'executing', status: 'running' });
+      logger.info({ jobId: seed.jobId, serverId: seed.serverId, ops: out.ops.length }, 'edit dispatched to plugin');
+    } catch (err) {
+      await this.fail(seed.jobId, seed.serverId, err, seed.lease);
+    }
+  }
+
+  /**
+   * Ask the plugin to scan a region and wait for `region.result`. Rejects on timeout or when the
+   * server is offline, so callers fail cleanly instead of hanging.
+   */
+  async requestRegionScan(serverId: string, region: Bounds, palette: Palette | null, world: string): Promise<RegionScan> {
+    const requestId = randomUUID();
+    const delivered = this.deps.hub.sendToServer(serverId, {
+      type: 'region.request',
+      id: requestId,
+      world,
+      region,
+      palette,
+    });
+    if (delivered === 0) {
+      throw new GatewayError('plugin_offline', 'the game server is not connected');
+    }
+    const timeoutMs = this.deps.config.behaviour.regionScanTimeoutMs;
+    return new Promise<RegionScan>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pendingScans.delete(requestId);
+        reject(failedJob('timed out waiting for the region scan'));
+      }, timeoutMs);
+      if (typeof timer.unref === 'function') {
+        timer.unref();
+      }
+      this.pendingScans.set(requestId, { resolve, reject, timer });
+    });
+  }
+
+  private onRegionResult(msg: Record<string, unknown>): void {
+    const id = typeof msg.id === 'string' ? msg.id : '';
+    const pending = this.pendingScans.get(id);
+    if (!pending) {
+      return;
+    }
+    clearTimeout(pending.timer);
+    this.pendingScans.delete(id);
+    if (msg.ok === true && isRegionScan(msg.scan)) {
+      pending.resolve(msg.scan);
+      return;
+    }
+    pending.reject(failedJob(typeof msg.error === 'string' ? msg.error : 'region scan failed'));
+  }
+
+  /** Undo or redo a job's placement on the plugin, on behalf of the job's owner. */
+  async historyAction(jobId: string, action: 'undo' | 'redo'): Promise<{ delivered: number; player: string }> {
+    const job = await getJob(jobId);
+    if (!job) {
+      throw badRequest('unknown job');
+    }
+    if (!job.userId) {
+      throw badRequest('this job has no owner to undo');
+    }
+    const delivered = this.deps.hub.sendToServer(job.serverId, {
+      type: action === 'undo' ? 'history.undo' : 'history.redo',
+      id: randomUUID(),
+      player: job.userId,
+    });
+    if (delivered === 0) {
+      throw new GatewayError('plugin_offline', 'the game server is not connected');
+    }
+    return { delivered, player: job.userId };
   }
 
   // ------------------------------------------------------------------ approval + dispatch
@@ -262,6 +516,12 @@ export class JobService {
       case 'job.result':
         await this.onJobResult(serverId, jobId, msg);
         break;
+      case 'region.result':
+        this.onRegionResult(msg);
+        break;
+      case 'history.result':
+        this.deps.hub.relayJobEvent(serverId, { type: 'history.result', ...msg });
+        break;
       case 'pong':
       case 'heartbeat':
       case 'hello':
@@ -285,8 +545,13 @@ export class JobService {
 
     // success: attribute usage for the whole logical job now that it is executed.
     if (prepared) {
-      const scan = msg.scan;
-      const canVerify = this.deps.config.behaviour.autofixIterations > 0 && prepared.iterations < this.deps.config.behaviour.autofixIterations;
+      const scan = isRegionScan(msg.scan) ? msg.scan : null;
+      if (scan) {
+        prepared.scan = scan;
+      }
+      const canVerify =
+        this.deps.config.behaviour.autofixIterations > 0 &&
+        prepared.iterations < this.deps.config.behaviour.autofixIterations;
       if (canVerify && scan) {
         const emitted = await this.runCritic(prepared, scan);
         if (emitted) {
@@ -300,14 +565,15 @@ export class JobService {
   }
 
   /** Ask the critic for fix ops; returns true when a fix job was dispatched. */
-  private async runCritic(prepared: PreparedJob, scan: unknown): Promise<boolean> {
+  private async runCritic(prepared: PreparedJob, scan: RegionScan): Promise<boolean> {
     const emit = this.emitter(prepared.serverId, prepared.jobId);
     emit({ type: 'stage', stage: 'verifying', status: 'running', detail: `iteration ${prepared.iterations + 1}` });
     const plan = prepared.plan;
+    const bounds = relativeBounds(scan);
     const result = await this.deps.agents.critique(
-      plan.bounds!,
+      bounds,
       plan.palette ?? { entries: [] },
-      plan.passes ?? {},
+      scan.overhangs,
       scan,
       prepared.iterations + 1,
       this.deps.config.behaviour.autofixIterations,
@@ -327,12 +593,13 @@ export class JobService {
     const fixPlan: BuildPlan = {
       dsl: 'victus-build-dsl',
       version: '1.0',
-      anchor: plan.anchor,
+      anchor: scan.origin,
       ...(plan.world ? { world: plan.world } : {}),
       palette: plan.palette,
+      bounds: scanBounds(scan),
       ops: fixOps as BuildOp[],
     };
-    this.deps.hub.sendToServer(prepared.serverId, {
+    const delivered = this.deps.hub.sendToServer(prepared.serverId, {
       type: 'plan.apply',
       id: fixId,
       prompt: prepared.prompt,
@@ -341,6 +608,10 @@ export class JobService {
       world: prepared.world,
       plan: fixPlan,
     });
+    if (delivered === 0) {
+      emit({ type: 'stage', stage: 'verifying', status: 'warning', detail: 'plugin offline; fixes not dispatched' });
+      return false;
+    }
     emit({ type: 'stage', stage: 'verifying', status: 'info', detail: `${fixOps.length} fix op(s) dispatched` });
     return true;
   }

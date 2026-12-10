@@ -4,8 +4,9 @@ The React 18 + Vite single-page app that drives Victus AI Builder from the **Vic
 mounted as a server-page tab (and embeddable by signed short-lived iframe) so it never collides with
 the panel's React 16 bundle.
 
-> **Status:** complete for **Milestone 4** (build + typecheck green). Edit execution and undo/redo
-> *dispatch* land in M5; the UI currently gates those controls and points at `/vbuild undo|redo`.
+> **Status:** complete for **Milestone 5** (build + typecheck green). Edit mode is live: the Edit tab
+> scans a region and dispatches targeted edits, and the History tab's Undo/Redo buttons reach the
+> plugin through the gateway.
 
 Stack: React 18, TypeScript, Tailwind (Victus tokens), Framer Motion, three.js. Dark glassmorphism
 with accent glow; light/dark/custom themes; accessible; `Ctrl+K` command palette.
@@ -61,9 +62,9 @@ src/
     nav.ts                # tab registry
     build/BuildTab.tsx    # prompt → streaming pipeline → preview → apply
     jobs/JobsTab.tsx      # queue/progress/cancel; stop-all
-    history/HistoryTab.tsx# timeline (undo/redo gated → /vbuild)
+    history/HistoryTab.tsx# timeline diff + panel Undo/Redo dispatch
     library/LibraryTab.tsx# saved builds / presets / .schem import-export
-    edit/EditTab.tsx      # read-only diff view (M5 wires execution)
+    edit/EditTab.tsx      # region scan + targeted edit, and a two-plan voxel diff
     settings/SettingsTab  # plugin config, quotas, usage charts
     logs/LogsTab.tsx      # live log stream
     pipeline/StageTimeline# streaming stage timeline

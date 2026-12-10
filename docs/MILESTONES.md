@@ -69,17 +69,25 @@ Deploy artifacts: `docker-compose.yml` (gateway + postgres + redis + caddy), `ga
 - [x] `panel-integration/` drop-ins: routes, React-16 container, feature-id + backend catalogue patches,
       permission mapping, session/install controllers, `config/victus.php` block, iframe doc
 
-**Honest boundary (deferred to M5):** the gateway has **no** edit-dispatch, undo or redo routes yet.
-Undo/redo is handled only in game via `/vbuild undo|redo`; the History tab's buttons are disabled with
-tooltips pointing there, and `EditTab` is a read-only diff view. No fake endpoints were added.
+**Milestone 5 (edit mode) is landed:** the gateway dispatches `edit.apply`, `region.request` and
+`history.undo`/`history.redo` to the plugin over the same outbound socket; the panel Edit tab scans a
+region, previews it and submits targeted edits, and the History tab's Undo/Redo buttons dispatch to
+the plugin on behalf of a job's owner.
 
 ## Milestone 5 — Edit mode + verification/critic loop
 
-- [ ] Compact region serialization (palette-indexed, layer-sliced, RLE) + semantic feature detection
-- [ ] Targeted diff edits with selectors (by type, sub-box, facing, height range, outer layer, …)
-- [ ] Post-placement scan → critic pass (floating blocks, unfinished walls, missing doors/windows/
-      lighting, symmetry) → up to N auto-fix iterations
-- [ ] Continue/expand build using the previous plan as context
+- [x] Compact region serialization (palette-indexed, layer-sliced, RLE) + semantic feature detection
+      (`plugin/…/scan/`: `RegionScanner`, `FeatureDetector`, `OverhangDetector`; gateway mirror in
+      `gateway/src/dsl/scan.ts`)
+- [x] Targeted diff edits with selectors (by type, sub-box, facing, height range, outer layer, …)
+      (`prompts/editor.v1.md` → `edit.apply`; plugin wraps the diff into a normal validated plan)
+- [x] Post-placement scan → critic pass (floating blocks, unfinished walls, missing doors/windows/
+      lighting, symmetry) → up to N auto-fix iterations (`region.result` → `JobService.runCritic` →
+      `plan.apply` fix jobs, bounded by `AUTOFIX_ITERATIONS`)
+- [x] Continue/expand build using the previous plan as context (`continueFrom` on
+      `POST /api/v1/servers/{id}/jobs` → `priorPlanContext` fed to the planner)
+- [x] Panel wiring: Edit tab (scan + targeted edit + scanned-structure preview), History tab
+      (Undo/Redo dispatch), gateway `POST /servers/{id}/scan`, `/edit`, `/jobs/{jobId}/undo|redo`
 
 ## Milestone 6 — Polish, docs, tests
 

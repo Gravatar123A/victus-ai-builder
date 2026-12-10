@@ -1,10 +1,14 @@
 import type {
   BuildPlan,
+  EditRequest,
   GatewayConfig,
+  HistoryActionResult,
   Job,
   JobEvent,
   JobSummary,
   LibraryEntry,
+  RegionScan,
+  ScanRequest,
   Server,
   ServerToken,
   UsageResponse,
@@ -76,7 +80,7 @@ export interface Api {
   reloadServerConfig(id: string): Promise<{ delivered: number }>;
   getGatewayConfig(): Promise<GatewayConfig>;
 
-  submitBuild(id: string, body: { prompt: string; world?: string; anchor?: Vec3 }): Promise<{ jobId: string; accepted: boolean }>;
+  submitBuild(id: string, body: { prompt: string; world?: string; anchor?: Vec3; continueFrom?: string }): Promise<{ jobId: string; accepted: boolean }>;
   listJobs(id: string, limit?: number): Promise<JobSummary[]>;
   getJob(jobId: string): Promise<Job>;
   getJobEvents(jobId: string, after?: number): Promise<JobEvent[]>;
@@ -84,6 +88,15 @@ export interface Api {
   rejectJob(jobId: string): Promise<void>;
   cancelJob(jobId: string): Promise<void>;
   stopAll(id: string): Promise<void>;
+
+  /** Scan a live region into the compact palette-indexed form the editor/critic consume. */
+  scanRegion(id: string, body: ScanRequest): Promise<RegionScan>;
+  /** Submit a targeted diff edit; the gateway scans, runs the editor and dispatches `edit.apply`. */
+  submitEdit(id: string, body: EditRequest): Promise<{ jobId: string; accepted: boolean }>;
+  /** Ask the plugin to undo a job's placement on behalf of its owner. */
+  undoJob(jobId: string): Promise<HistoryActionResult>;
+  /** Ask the plugin to redo the most recently undone placement. */
+  redoJob(jobId: string): Promise<HistoryActionResult>;
 
   listLibrary(id: string): Promise<LibraryEntry[]>;
   getLibraryEntry(entryId: string): Promise<LibraryEntry>;
@@ -165,7 +178,7 @@ export class GatewayClient implements Api {
     return this.request('GET', '/api/v1/gateway/config');
   }
 
-  submitBuild(id: string, body: { prompt: string; world?: string; anchor?: Vec3 }): Promise<{ jobId: string; accepted: boolean }> {
+  submitBuild(id: string, body: { prompt: string; world?: string; anchor?: Vec3; continueFrom?: string }): Promise<{ jobId: string; accepted: boolean }> {
     return this.request('POST', `/api/v1/servers/${id}/jobs`, body);
   }
 
@@ -195,6 +208,22 @@ export class GatewayClient implements Api {
 
   async stopAll(id: string): Promise<void> {
     await this.request('POST', `/api/v1/servers/${id}/stop`);
+  }
+
+  scanRegion(id: string, body: ScanRequest): Promise<RegionScan> {
+    return this.request<{ scan: RegionScan }>('POST', `/api/v1/servers/${id}/scan`, body).then((r) => r.scan);
+  }
+
+  submitEdit(id: string, body: EditRequest): Promise<{ jobId: string; accepted: boolean }> {
+    return this.request('POST', `/api/v1/servers/${id}/edit`, body);
+  }
+
+  undoJob(jobId: string): Promise<HistoryActionResult> {
+    return this.request<HistoryActionResult>('POST', `/api/v1/jobs/${jobId}/undo`);
+  }
+
+  redoJob(jobId: string): Promise<HistoryActionResult> {
+    return this.request<HistoryActionResult>('POST', `/api/v1/jobs/${jobId}/redo`);
   }
 
   listLibrary(id: string): Promise<LibraryEntry[]> {

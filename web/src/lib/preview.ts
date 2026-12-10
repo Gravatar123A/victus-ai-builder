@@ -1,4 +1,4 @@
-import type { Bounds, BuildPlan, PlanPreview, Vec3 } from '../api/types';
+import type { Bounds, BuildPlan, PlanPreview, RegionScan, Vec3 } from '../api/types';
 
 /**
  * Client-side port of the gateway's structural preview (gateway/src/dsl/preview.ts). Used when a plan
@@ -44,8 +44,50 @@ export function planToPreview(plan: BuildPlan | null, maxCells = DEFAULT_MAX_CEL
   return { bounds, cells, sampled, palette, sections };
 }
 
-function sectionStep(box: Bounds, maxCells: number, sectionCount: number): number {
-  const volume = (box.max.x - box.min.x + 1) * (box.max.y - box.min.y + 1) * (box.max.z - box.min.z + 1);
+/**
+ * Turn a compact plugin scan (palette-indexed RLE layers, coordinates relative to `origin`) into the
+ * same `PlanPreview` shape the 3D viewer already renders, so a scanned region can be shown as voxels.
+ */
+export function scanToPreview(scan: RegionScan | null, maxCells = DEFAULT_MAX_CELLS): PlanPreview | null {
+  if (!scan) return null;
+  const keys = scan.palette.map((p) => p.key);
+  const palette = scan.palette
+    .filter((p) => p.key !== '_air' && p.block !== 'minecraft:air')
+    .map((p) => ({ id: p.key, block: p.block }));
+  const plane = scan.size.x * scan.size.z;
+  const cells: { x: number; y: number; z: number; key: string }[] = [];
+  let sampled = false;
+
+  for (const layer of scan.layers) {
+    let i = 0;
+    for (const run of layer.rle.split(',')) {
+      const [countStr, indexStr] = run.split(':');
+      const count = Number(countStr);
+      const index = Number(indexStr);
+      if (!Number.isFinite(count) || !Number.isFinite(index)) continue;
+      for (let n = 0; n < count && i < plane; n++, i++) {
+        if (index === 0) continue; // air
+        if (cells.length >= maxCells) {
+          sampled = true;
+          break;
+        }
+        cells.push({ x: i % scan.size.x, y: layer.y, z: (i / scan.size.x) | 0, key: keys[index] ?? 'wall' });
+      }
+      if (sampled) break;
+    }
+    if (sampled) break;
+  }
+
+  return {
+    bounds: { min: { x: 0, y: 0, z: 0 }, max: { x: scan.size.x - 1, y: scan.size.y - 1, z: scan.size.z - 1 } },
+    cells,
+    sampled,
+    palette,
+    sections: scan.features.map((f) => ({ id: f.id, kind: f.kind, bounds: f.bounds })),
+  };
+}
+
+function sectionStep(box: Bounds, maxCells: number, sectionCount: number): number {  const volume = (box.max.x - box.min.x + 1) * (box.max.y - box.min.y + 1) * (box.max.z - box.min.z + 1);
   const budgetPerSection = Math.max(16, Math.floor(maxCells / Math.max(1, sectionCount)));
   if (volume <= budgetPerSection) return 1;
   return Math.max(1, Math.ceil(Math.cbrt(volume / budgetPerSection)));

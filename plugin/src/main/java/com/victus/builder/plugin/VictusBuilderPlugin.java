@@ -1,9 +1,17 @@
 package com.victus.builder.plugin;
 
 import com.google.gson.JsonObject;
+import com.victus.builder.dsl.BlockRef;
+import com.victus.builder.dsl.Bounds;
 import com.victus.builder.dsl.BuildPlan;
+import com.victus.builder.dsl.Palette;
+import com.victus.builder.dsl.Vec3;
+import com.victus.builder.exec.Pos;
 import com.victus.builder.generators.GeneratorRegistry;
 import com.victus.builder.json.BuildDslJson;
+import com.victus.builder.json.RegionScanJson;
+import com.victus.builder.scan.RegionScan;
+import com.victus.builder.scan.RegionScanner;
 import com.victus.builder.plugin.command.VBuildCommand;
 import com.victus.builder.plugin.gui.BuilderGui;
 import com.victus.builder.plugin.history.UndoService;
@@ -26,6 +34,7 @@ import org.bukkit.plugin.java.JavaPlugin;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Map;
 import java.util.UUID;
 
 /**
@@ -53,6 +62,7 @@ public final class VictusBuilderPlugin extends JavaPlugin {
         this.registry = GeneratorRegistry.defaults();
         this.undoService = new UndoService(this, config);
         this.jobManager = new JobManager(this, config, undoService);
+        this.jobManager.setCompletionHook(this::reportJobResult);
         this.previewService = new PreviewService();
         this.selections = new SelectionStore();
         this.wand = new BuildWand(selections);
@@ -192,12 +202,16 @@ public final class VictusBuilderPlugin extends JavaPlugin {
         String type = message.has("type") ? message.get("type").getAsString() : "";
         switch (type) {
             case "plan.apply" -> handlePlanApply(message);
+            case "edit.apply" -> handleEditApply(message);
+            case "region.request" -> handleRegionRequest(message);
             case "job.cancel" -> {
                 String id = opt(message, "id");
                 if (id != null) {
                     jobManager.cancel(id);
                 }
             }
+            case "history.undo" -> handleHistory(message, true);
+            case "history.redo" -> handleHistory(message, false);
             case "stop_all" -> {
                 int n = jobManager.stopAll();
                 getLogger().info("stop_all cancelled " + n + " job(s).");
@@ -214,6 +228,44 @@ public final class VictusBuilderPlugin extends JavaPlugin {
             getLogger().warning("plan.apply without a plan payload");
             return;
         }
+        applyPlan(planJson, message);
+    }
+
+    /**
+     * `edit.apply`: a targeted diff emitted by the gateway's editor. It is wrapped into a minimal
+     * BuildPlan (anchor = the scanned region's absolute minimum) and queued exactly like a build, so
+     * it goes through the same validation, protection, confirmation and undo paths.
+     */
+    private void handleEditApply(JsonObject message) {
+        if (!message.has("ops") || !message.get("ops").isJsonArray() || message.getAsJsonArray("ops").isEmpty()) {
+            getLogger().warning("edit.apply without any ops");
+            return;
+        }
+        JsonObject planJson = new JsonObject();
+        planJson.addProperty("dsl", BuildPlan.DSL_ID);
+        planJson.addProperty("version", BuildPlan.CURRENT_VERSION);
+        Bounds bounds = message.has("bounds") && !message.get("bounds").isJsonNull()
+                ? BuildDslJson.gson().fromJson(message.get("bounds"), Bounds.class)
+                : null;
+        Vec3 anchor = message.has("anchor") && !message.get("anchor").isJsonNull()
+                ? BuildDslJson.gson().fromJson(message.get("anchor"), Vec3.class)
+                : (bounds == null ? Vec3.ZERO : bounds.min());
+        planJson.add("anchor", BuildDslJson.gson().toJsonTree(anchor));
+        if (bounds != null) {
+            planJson.add("bounds", message.get("bounds"));
+        }
+        if (message.has("palette") && !message.get("palette").isJsonNull()) {
+            planJson.add("palette", message.get("palette"));
+        }
+        planJson.add("ops", message.getAsJsonArray("ops"));
+        if (message.has("world") && !message.get("world").isJsonNull()) {
+            planJson.addProperty("world", message.get("world").getAsString());
+        }
+        applyPlan(planJson.toString(), message);
+    }
+
+    /** Shared tail for `plan.apply` and `edit.apply`: validate, guard, then confirm or queue. */
+    private void applyPlan(String planJson, JsonObject message) {
         BuildPlan plan;
         try {
             plan = BuildDslJson.parsePlan(planJson);
@@ -229,7 +281,7 @@ public final class VictusBuilderPlugin extends JavaPlugin {
 
         World world = resolveWorld(plan, owner);
         if (world == null) {
-            getLogger().warning("plan.apply: could not resolve a target world");
+            getLogger().warning("plan: could not resolve a target world");
             return;
         }
 
@@ -253,6 +305,131 @@ public final class VictusBuilderPlugin extends JavaPlugin {
         }
         BuildJob job = ok.job();
         maybeConfirmOrSubmit(job, owner);
+    }
+
+    /**
+     * `region.request`: scan a real region into a compact palette-indexed scan and reply with
+     * `region.result`. The gateway uses it to build the Editor's context and to verify placements.
+     */
+    private void handleRegionRequest(JsonObject message) {
+        String requestId = opt(message, "id");
+        JsonObject result = new JsonObject();
+        result.addProperty("type", "region.result");
+        if (requestId != null) {
+            result.addProperty("id", requestId);
+        }
+        String worldName = opt(message, "world");
+        World world = worldName == null ? null : Bukkit.getWorld(worldName);
+        if (world == null && !Bukkit.getWorlds().isEmpty()) {
+            world = Bukkit.getWorlds().get(0);
+        }
+        if (world == null || !message.has("region") || message.get("region").isJsonNull()) {
+            result.addProperty("ok", false);
+            result.addProperty("error", "no world or region to scan");
+            gateway.send(result);
+            return;
+        }
+        try {
+            Bounds region = BuildDslJson.gson().fromJson(message.get("region"), Bounds.class);
+            Palette palette = message.has("palette") && !message.get("palette").isJsonNull()
+                    ? BuildDslJson.gson().fromJson(message.get("palette"), Palette.class)
+                    : null;
+            RegionScan scan = RegionScanner.scan(new PaperWorldView(world), region, palette);
+            result.addProperty("ok", true);
+            result.add("scan", BuildDslJson.gson().toJsonTree(scan));
+        } catch (RuntimeException e) {
+            result.addProperty("ok", false);
+            result.addProperty("error", e.getMessage());
+        }
+        gateway.send(result);
+    }
+
+    /** `history.undo` / `history.redo`: apply the player's top undo/redo snapshot and report back. */
+    private void handleHistory(JsonObject message, boolean undo) {
+        String requestId = opt(message, "id");
+        UUID playerId = parseUuid(opt(message, "player"));
+        JsonObject result = new JsonObject();
+        result.addProperty("type", "history.result");
+        if (requestId != null) {
+            result.addProperty("id", requestId);
+        }
+        if (playerId != null) {
+            result.addProperty("player", playerId.toString());
+        }
+        result.addProperty("action", undo ? "undo" : "redo");
+
+        Player player = playerId == null ? null : Bukkit.getPlayer(playerId);
+        if (player == null) {
+            result.addProperty("ok", false);
+            result.addProperty("error", "player is offline");
+            gateway.send(result);
+            return;
+        }
+        var snapshot = undo ? undoService.undo(playerId, player.getWorld()) : undoService.redo(playerId, player.getWorld());
+        result.addProperty("ok", snapshot != null);
+        result.addProperty("blocks", snapshot == null ? 0 : snapshot.entries().size());
+        if (snapshot == null) {
+            result.addProperty("error", "nothing to " + (undo ? "undo" : "redo"));
+        }
+        gateway.send(result);
+    }
+
+    /** Job completion callback: report `job.result` (with a scan the critic can consume). */
+    private void reportJobResult(BuildJob job) {
+        if (gateway == null) {
+            return;
+        }
+        JsonObject msg = new JsonObject();
+        msg.addProperty("type", "job.result");
+        msg.addProperty("id", job.id());
+        String status = switch (job.state()) {
+            case CANCELLED -> "cancelled";
+            case FAILED -> "failed";
+            default -> "done";
+        };
+        msg.addProperty("status", status);
+        msg.addProperty("blocks", job.totalBlocks());
+        if (job.state() == BuildJob.State.DONE && config.ai().autoFixIterations() > 0) {
+            JsonObject scan = scanJob(job);
+            if (scan != null) {
+                msg.add("scan", scan);
+            }
+        }
+        gateway.send(msg);
+    }
+
+    /** Scan the just-placed bounding box for the critic, or null when it is too large/empty. */
+    private JsonObject scanJob(BuildJob job) {
+        if (job.entries().isEmpty()) {
+            return null;
+        }
+        int minX = Integer.MAX_VALUE;
+        int minY = Integer.MAX_VALUE;
+        int minZ = Integer.MAX_VALUE;
+        int maxX = Integer.MIN_VALUE;
+        int maxY = Integer.MIN_VALUE;
+        int maxZ = Integer.MIN_VALUE;
+        for (Map.Entry<Pos, BlockRef> e : job.entries()) {
+            Pos p = e.getKey();
+            minX = Math.min(minX, p.x());
+            maxX = Math.max(maxX, p.x());
+            minY = Math.min(minY, p.y());
+            maxY = Math.max(maxY, p.y());
+            minZ = Math.min(minZ, p.z());
+            maxZ = Math.max(maxZ, p.z());
+        }
+        Bounds region = new Bounds(new Vec3(minX, minY, minZ), new Vec3(maxX, maxY, maxZ));
+        if (region.volume() > RegionScanner.DEFAULT_MAX_VOLUME) {
+            getLogger().info("post-build verify skipped: region is " + region.volume() + " blocks");
+            return null;
+        }
+        try {
+            RegionScan scan = RegionScanner.scan(new PaperWorldView(job.world()), region, null);
+            return BuildDslJson.gson().toJsonTree(scan).getAsJsonObject();
+        } catch (RuntimeException e) {
+            getLogger().warning("post-build scan failed: " + e.getMessage());
+            return null;
+        }
     }
 
     /** Route a prepared job either through the ghost/confirm handshake or straight to the queue. */

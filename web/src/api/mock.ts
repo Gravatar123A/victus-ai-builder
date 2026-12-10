@@ -1,7 +1,10 @@
 import type { Api } from './client';
 import type {
   BuildPlan,
+  Bounds,
+  EditRequest,
   GatewayConfig,
+  HistoryActionResult,
   Job,
   JobEvent,
   JobSummary,
@@ -9,6 +12,8 @@ import type {
   PaletteEntry,
   PanelWsMessage,
   PlanPreview,
+  RegionScan,
+  ScanRequest,
   Server,
   ServerToken,
   UsageResponse,
@@ -94,7 +99,7 @@ export class MockApi implements Api {
 
   // ---------------------------------------------------------------- jobs
 
-  async submitBuild(id: string, body: { prompt: string; world?: string; anchor?: Vec3 }): Promise<{ jobId: string; accepted: boolean }> {
+  async submitBuild(id: string, body: { prompt: string; world?: string; anchor?: Vec3; continueFrom?: string }): Promise<{ jobId: string; accepted: boolean }> {
     const jobId = uuid();
     const job: Job = {
       id: jobId,
@@ -219,6 +224,79 @@ export class MockApi implements Api {
       if (job.serverId === id && !['done', 'failed', 'cancelled'].includes(job.status)) job.status = 'cancelled';
     }
     this.push(id, { type: 'jobs.stopped', serverId: id });
+  }
+
+  // ---------------------------------------------------------------- edits + history
+
+  async scanRegion(_id: string, body: ScanRequest): Promise<RegionScan> {
+    return mockScan(body.region);
+  }
+
+  async submitEdit(id: string, body: EditRequest): Promise<{ jobId: string; accepted: boolean }> {
+    const jobId = uuid();
+    this.jobs.set(jobId, {
+      id: jobId,
+      serverId: id,
+      userId: 'u_ada',
+      username: 'ada',
+      prompt: body.prompt,
+      intent: 'modify',
+      status: 'planning',
+      blockCount: null,
+      iterations: 0,
+      costUsd: 0,
+      error: null,
+      createdAt: now(),
+      updatedAt: now(),
+      spec: null,
+      plan: null,
+      preview: null,
+      materials: null,
+      tokensIn: 0,
+      tokensOut: 0,
+      cacheHitTokens: 0,
+      approvedBy: null,
+      approvedAt: null,
+      startedAt: null,
+      finishedAt: null,
+    });
+    this.simulateEdit(id, jobId);
+    return { jobId, accepted: true };
+  }
+
+  /** Scripted edit pipeline: scan → editor → dispatch → verify → done. */
+  private simulateEdit(serverId: string, jobId: string): void {
+    const steps: [number, string, string, string?][] = [
+      [300, 'routing', 'ok', '3 feature(s): wall_north, windows_north, door_south'],
+      [900, 'planning', 'running', 'edit mode'],
+      [1800, 'planning', 'ok', '2 diff op(s)'],
+      [2100, 'previewing', 'ok', '2 diff op(s)'],
+      [2400, 'executing', 'running', 'placing…'],
+      [3700, 'verifying', 'running', 'iteration 1'],
+      [4500, 'verifying', 'ok', 'no fixes needed'],
+      [4800, 'done', 'ok'],
+    ];
+    for (const [delay, stage, status, detail] of steps) {
+      setTimeout(() => this.stage(serverId, jobId, stage, status, detail), delay);
+    }
+    setTimeout(() => {
+      const job = this.jobs.get(jobId);
+      if (!job) return;
+      job.status = 'done';
+      job.blockCount = 24;
+      job.iterations = 1;
+      job.costUsd = 0.004;
+      job.finishedAt = now();
+      this.push(serverId, { type: 'job.result', id: jobId, status: 'done' });
+    }, 4900);
+  }
+
+  async undoJob(_jobId: string): Promise<HistoryActionResult> {
+    return { ok: true, delivered: 1, player: 'u_ada' };
+  }
+
+  async redoJob(_jobId: string): Promise<HistoryActionResult> {
+    return { ok: true, delivered: 1, player: 'u_ada' };
   }
 
   // ---------------------------------------------------------------- library
@@ -389,5 +467,60 @@ function mockPreview(plan: BuildPlan): PlanPreview {
     sampled: true,
     palette: plan.palette!.entries,
     sections: (plan.sections ?? []).map((s) => ({ id: s.id, kind: s.kind, bounds: s.bounds })),
+  };
+}
+
+/**
+ * A plausible compact scan of a region: a solid floor, four walls, a glazed north wall and a door,
+ * plus a couple of unsupported blocks so the critic has something to chew on. Sizes are clamped so
+ * the demo stays cheap even if the drawn region is huge.
+ */
+function mockScan(region: Bounds): RegionScan {
+  const sx = Math.min(Math.abs(region.max.x - region.min.x) + 1, 24);
+  const sy = Math.min(Math.abs(region.max.y - region.min.y) + 1, 12);
+  const sz = Math.min(Math.abs(region.max.z - region.min.z) + 1, 24);
+  const palette: RegionScan['palette'] = [
+    { key: '_air', block: 'minecraft:air' },
+    { key: 'wall', block: 'minecraft:stone_bricks' },
+    { key: 'floor', block: 'minecraft:polished_andesite' },
+    { key: 'glass', block: 'minecraft:glass_pane' },
+    { key: 'door', block: 'minecraft:oak_door' },
+  ];
+  const layers: RegionScan['layers'] = [];
+  const plane = sx * sz;
+  for (let y = 0; y < sy; y++) {
+    if (y === 0) {
+      layers.push({ y, rle: `${plane}:2` });
+      continue;
+    }
+    // hollow shell: ring of `wall`, everything inside air
+    let rle = `${sx}:1,`;
+    for (let z = 1; z < sz - 1; z++) {
+      rle += `1:1,${Math.max(0, sx - 2)}:0,1:1,`;
+    }
+    rle += `${sx}:1`;
+    layers.push({ y, rle });
+  }
+  return {
+    origin: { ...region.min },
+    size: { x: sx, y: sy, z: sz },
+    palette,
+    layers,
+    features: [
+      { kind: 'floor', id: 'floor', bounds: { min: { x: 0, y: 0, z: 0 }, max: { x: sx - 1, y: 0, z: sz - 1 } } },
+      { kind: 'wall', id: 'wall_north', face: 'north', bounds: { min: { x: 0, y: 1, z: 0 }, max: { x: sx - 1, y: Math.max(1, sy - 2), z: 0 } } },
+      { kind: 'windows', id: 'windows_north', face: 'north', bounds: { min: { x: 1, y: 2, z: 0 }, max: { x: Math.max(1, sx - 2), y: 2, z: 0 } } },
+      { kind: 'door', id: 'door_south', face: 'south', bounds: { min: { x: (sx / 2) | 0, y: 1, z: Math.max(0, sz - 1) }, max: { x: (sx / 2) | 0, y: 2, z: Math.max(0, sz - 1) } } },
+    ],
+    overhangs: [
+      { x: Math.min(2, sx - 1), y: Math.max(1, sy - 2), z: Math.min(2, sz - 1) },
+    ],
+    stats: {
+      solidBlocks: plane + Math.max(0, (sx + sz) * 2 * Math.max(0, sy - 1)),
+      dominantKey: 'wall',
+      height: sy,
+      floorY: 0,
+      unloadedColumns: 0,
+    },
   };
 }
