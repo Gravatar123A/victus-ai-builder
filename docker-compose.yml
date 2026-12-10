@@ -2,14 +2,31 @@ name: victus-ai-builder
 
 # Victus AI Gateway stack. Deployed on Victus infrastructure; the panel and game servers connect to
 # it from outside. The DeepSeek key lives ONLY in this stack's `gateway` service environment.
+#
+# Hardened defaults: no container may gain new privileges, the gateway runs read-only with a tmpfs
+# scratch dir, and every service logs through a size-capped json-file driver. For CPU/memory limits
+# and to stop publishing the gateway port on the host, layer deploy/examples/docker-compose.prod.yml
+# on top:  docker compose -f docker-compose.yml -f deploy/examples/docker-compose.prod.yml up -d
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+x-hardening: &default-hardening
+  security_opt:
+    - no-new-privileges:true
+  logging: *default-logging
 
 services:
   postgres:
     image: postgres:16-alpine
     restart: unless-stopped
+    <<: *default-hardening
     environment:
       POSTGRES_USER: victus
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-victus}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
       POSTGRES_DB: victus_ai
     volumes:
       - postgres-data:/var/lib/postgresql/data
@@ -18,10 +35,12 @@ services:
       interval: 10s
       timeout: 5s
       retries: 5
+    shm_size: 128mb
 
   redis:
     image: redis:7-alpine
     restart: unless-stopped
+    <<: *default-hardening
     # `noeviction` because quota/concurrency counters must never be silently dropped.
     command: ["redis-server", "--appendonly", "yes", "--maxmemory-policy", "noeviction"]
     volumes:
@@ -37,6 +56,14 @@ services:
       context: .
       dockerfile: gateway/Dockerfile
     restart: unless-stopped
+    <<: *default-hardening
+    init: true
+    # The gateway writes nothing to its image; scratch space for TLS/tmp goes to tmpfs.
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
     depends_on:
       postgres:
         condition: service_healthy
@@ -51,7 +78,7 @@ services:
       DEEPSEEK_THINKING: ${DEEPSEEK_THINKING:-auto}
       DEEPSEEK_REASONING_EFFORT: ${DEEPSEEK_REASONING_EFFORT:-high}
       # --- storage ---
-      DATABASE_URL: postgres://victus:${POSTGRES_PASSWORD:-victus}@postgres:5432/victus_ai
+      DATABASE_URL: postgres://victus:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/victus_ai
       REDIS_URL: redis://redis:6379
       # --- auth ---
       PANEL_SHARED_SECRET: ${PANEL_SHARED_SECRET:?set PANEL_SHARED_SECRET in .env}
@@ -68,18 +95,29 @@ services:
       ADMIN_APPROVAL_ABOVE_BLOCKS: ${ADMIN_APPROVAL_ABOVE_BLOCKS:-250000}
       MAX_BLOCKS_PER_JOB: ${MAX_BLOCKS_PER_JOB:-2000000}
       AUTOFIX_ITERATIONS: ${AUTOFIX_ITERATIONS:-2}
+      REGION_SCAN_TIMEOUT_MS: ${REGION_SCAN_TIMEOUT_MS:-15000}
       PRICE_INPUT_PER_M_USD: ${PRICE_INPUT_PER_M_USD:-0.28}
       PRICE_OUTPUT_PER_M_USD: ${PRICE_OUTPUT_PER_M_USD:-0.42}
       PRICE_CACHE_HIT_PER_M_USD: ${PRICE_CACHE_HIT_PER_M_USD:-0.028}
       LOG_LEVEL: ${LOG_LEVEL:-info}
     ports:
       - "${GATEWAY_PORT:-8080}:8080"
+    healthcheck:
+      # busybox wget is present in the node:22-alpine runtime image.
+      test: ["CMD-SHELL", "wget -q -O - http://127.0.0.1:8080/healthz || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
 
   # TLS terminator. Caddy proxies REST + the two WebSocket endpoints and renews certificates.
   caddy:
     image: caddy:2-alpine
     restart: unless-stopped
-    depends_on: [gateway]
+    <<: *default-hardening
+    depends_on:
+      gateway:
+        condition: service_healthy
     ports:
       - "80:80"
       - "443:443"

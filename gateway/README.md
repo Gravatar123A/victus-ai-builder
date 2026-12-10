@@ -4,10 +4,12 @@ TypeScript + Node (Fastify) service that is the **only** component holding the D
 authenticates game servers (rotatable per-server WebSocket tokens) and panel users, runs the AI build
 pipeline, enforces quotas, and relays live events between the panel UI and plugins.
 
-> **Status: Milestone 3 (gateway) implemented.** REST + two WebSocket endpoints, the full AI pipeline
-> (intent router → planner → parallel section builders → validate → estimate → preview → execute →
-> verify/critic), quotas, usage/cost tracking, audit log, library and admin controls are all in place
-> and covered by offline tests (`npm test`, 99 tests, no network/DB required).
+> **Status: Milestones 3, 5 and 6 (gateway) implemented.** REST + two WebSocket endpoints, the full AI
+> pipeline (intent router → planner → parallel section builders → validate → estimate → preview →
+> execute → verify/critic), edit mode (`region.request`/`edit.apply`/undo/redo), quotas, usage/cost
+> tracking, audit log, library and admin controls are all in place. The deterministic eval scorer and
+> the 30-prompt set live in [`src/evals/`](src/evals) + [`../evals/`](../evals). Covered by offline
+> tests (`npm test`, 107 tests, no network/DB required).
 
 ## Layout
 
@@ -28,7 +30,8 @@ gateway/
     routes/            # health, servers, jobs, library, usage, config
     store/             # pg pool + repositories, schema.sql, redis (client + subscriber)
     auth/              # token hashing, panel HMAC signing, BYO-key AES-GCM, panel JWT, operator CLI
-  test/                # vitest: unit + a mocked-LLM end-to-end pipeline test
+    evals/             # 30-prompt eval scorer (deterministic rubric) + CLI scorecard
+  test/                # vitest: unit + a mocked-LLM end-to-end pipeline test + eval set/rubric
   scripts/prompt-lock.mjs
   prompts.lock.json    # static-prefix + content hashes per prompt (cache-drift guard)
   Dockerfile           # build context = repo root; image also carries spec/ + prompts/
@@ -56,6 +59,7 @@ npm run build
 node dist/auth/cli.js token   --server <panelServerId> [--revoke-existing]
 node dist/auth/cli.js jwt     --sub <panelUserId> [--admin] [--permissions view,build]
 node dist/auth/cli.js encrypt --value "sk-..."       # BYO-key blob for the DB
+node dist/evals/cli.js                                 # score the eval set (or: npm run eval)
 node scripts/prompt-lock.mjs                          # refresh prompts.lock.json
 ```
 

@@ -1,23 +1,25 @@
 import { Boxes, Hammer, History, LayoutDashboard, Library, ScrollText, Settings } from 'lucide-react';
 import type { ComponentType } from 'react';
+import type { TranslationKey } from '../i18n';
 
 export type TabId = 'build' | 'jobs' | 'history' | 'library' | 'edit' | 'settings' | 'logs';
 
 export interface NavItem {
   id: TabId;
-  label: string;
-  hint: string;
+  /** i18n keys resolved with `t()` at render time (see src/i18n). */
+  labelKey: TranslationKey;
+  hintKey: TranslationKey;
   icon: ComponentType<{ className?: string }>;
   /** Builder permission required to see the tab (view is always implied). */
   permission?: 'build' | 'edit' | 'admin';
 }
 
 export const NAV: NavItem[] = [
-  { id: 'build', label: 'Build', hint: 'Prompt, watch the pipeline, preview in 3D', icon: Hammer, permission: 'build' },
-  { id: 'jobs', label: 'Jobs', hint: 'Queue, progress, approve, cancel', icon: LayoutDashboard },
-  { id: 'history', label: 'History', hint: 'Timeline, diff, undo/redo', icon: History },
-  { id: 'library', label: 'Library', hint: 'Saved builds, styles, export', icon: Library },
-  { id: 'edit', label: 'Edit', hint: 'Targeted edits with a highlighted diff', icon: Boxes, permission: 'edit' },
-  { id: 'settings', label: 'Settings', hint: 'Models, limits, quotas, usage', icon: Settings },
-  { id: 'logs', label: 'Logs', hint: 'Live event stream', icon: ScrollText },
+  { id: 'build', labelKey: 'nav.build.label', hintKey: 'nav.build.hint', icon: Hammer, permission: 'build' },
+  { id: 'jobs', labelKey: 'nav.jobs.label', hintKey: 'nav.jobs.hint', icon: LayoutDashboard },
+  { id: 'history', labelKey: 'nav.history.label', hintKey: 'nav.history.hint', icon: History },
+  { id: 'library', labelKey: 'nav.library.label', hintKey: 'nav.library.hint', icon: Library },
+  { id: 'edit', labelKey: 'nav.edit.label', hintKey: 'nav.edit.hint', icon: Boxes, permission: 'edit' },
+  { id: 'settings', labelKey: 'nav.settings.label', hintKey: 'nav.settings.hint', icon: Settings },
+  { id: 'logs', labelKey: 'nav.logs.label', hintKey: 'nav.logs.hint', icon: ScrollText },
 ];

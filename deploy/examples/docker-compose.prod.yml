@@ -1,0 +1,45 @@
+# Production overlay.
+#
+# Layer this on top of the base file for a hardened deployment:
+#
+#   docker compose -f docker-compose.yml -f deploy/examples/docker-compose.prod.yml up -d --build
+#
+# It (1) stops publishing the gateway port on the host — Caddy is the only entry point — and
+# (2) caps CPU/memory and process counts so one service cannot starve the host. Requires Compose
+# v2.24+ for the `!reset` tag that clears the base `ports` list.
+
+services:
+  gateway:
+    # No host-published port: only Caddy (same network) reaches the gateway.
+    ports: !reset []
+    deploy:
+      resources:
+        limits:
+          cpus: "2.0"
+          memory: 1g
+        reservations:
+          memory: 256m
+    pids_limit: 512
+
+  postgres:
+    deploy:
+      resources:
+        limits:
+          cpus: "2.0"
+          memory: 2g
+    pids_limit: 512
+
+  redis:
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 512m
+    pids_limit: 256
+
+  caddy:
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 256m

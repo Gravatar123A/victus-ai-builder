@@ -3,12 +3,13 @@ import { useEffect, useMemo, useState } from 'react';
 import { useApp } from '../../state/app';
 import { useGatewayConfig, useServerTokens, useUsage } from '../../api/hooks';
 import { ACCENTS } from '../../theme/theme';
+import { LOCALES } from '../../i18n';
 import { Button, Card, Field, Input, SectionTitle, Spinner, Switch } from '../../components/ui';
 import { QuotaMeter, UsageBars, UsageDonut, UsageSparkline } from './UsageCharts';
 import { fullNumber, relativeTime, usd } from '../../lib/format';
 import { cn } from '../../lib/cn';
 export function SettingsTab(): JSX.Element {
-  const { mode, accent, customAccent, setMode, setAccent, can } = useApp();
+  const { mode, accent, customAccent, setMode, setAccent, can, locale, setLocale, t } = useApp();
   const config = useGatewayConfig();
   const usage = useUsage();
 
@@ -46,6 +47,27 @@ export function SettingsTab(): JSX.Element {
                   custom
                 </label>
               </div>
+            </div>
+            <div>
+              <label className="mb-2 block text-xs font-medium text-content-muted" htmlFor="vb-locale">
+                {t('settings.language')}
+              </label>
+              <select
+                id="vb-locale"
+                className="vb-input"
+                value={locale}
+                onChange={(e) => setLocale(e.target.value as typeof locale)}
+                aria-describedby="vb-locale-hint"
+              >
+                {LOCALES.map((l) => (
+                  <option key={l.id} value={l.id}>
+                    {l.label}
+                  </option>
+                ))}
+              </select>
+              <p id="vb-locale-hint" className="mt-1 text-[10px] text-content-muted">
+                {t('settings.language.hint')}
+              </p>
             </div>
           </div>
         </Card>

@@ -1,0 +1,98 @@
+# ============================================================================
+# VictusBuilder — example config for a busy community server.
+#
+# This is an EXAMPLE to copy over `plugins/VictusBuilder/config.yml`. The plugin
+# reads `config.yml` at boot as the source of truth and merges the panel/API
+# overrides on top, so any key you omit keeps its built-in default. Every key
+# and its default is documented in `plugin/src/main/resources/config.yml`.
+#
+# Reload without a restart: `/vbuild reload`.
+# ============================================================================
+
+gateway:
+  url: "wss://ai-builder.victus.example/ws/server"
+  # Left blank: the panel pushes the per-server token at first login (recommended).
+  # Set it only when installing the plugin by hand.
+  token: ""
+  reconnectSeconds: 5
+  maxBackoffSeconds: 120
+  heartbeatSeconds: 20
+  # Refuse builds (don't touch the world) when the gateway is unreachable.
+  failClosed: true
+
+server:
+  # Both are auto-filled when the panel provisions the plugin.
+  id: ""
+  name: ""
+
+ai:
+  builderModel: "deepseek-flash"
+  plannerModel: "deepseek-v4-pro"
+  preview: "ghost"
+  # One auto-refine pass keeps cost in check on a busy server.
+  autoFixIterations: 1
+  estimateBeforeRun: true
+  # Always ask before anything bigger than a large house.
+  confirmAboveBlocks: 40000
+  adminApprovalAboveBlocks: 200000
+
+limits:
+  # A tighter per-job cap than the 2M default: smaller jobs, more of them.
+  maxBlocksPerJob: 750000
+  maxHeight: 256
+  playerCooldownSeconds: 30
+  serverConcurrentJobs: 1
+  maxJobsQueued: 10
+  # Restrict building to the creative plots world only.
+  allowedWorlds:
+    - "plots"
+  keepNaturalTerrain: true
+  replacePolicy: "keep-natural"
+
+execution:
+  # Gentler than the 400 default so MSPT stays low under load.
+  blocksPerTick: 250
+  tickBudgetMs: 25
+  chunksPerTick: 4
+  requireLoadedChunks: true
+  immediateLighting: false
+  memoryCapPercent: 65
+  resumeAfterRestart: true
+
+history:
+  undoRetentionJobs: 15
+  undoRetentionDays: 3
+  snapshotBefore: true
+
+safety:
+  killSwitch: false
+  requireConfirmation: true
+  auditLog: true
+  respectProtections: true
+  # The default deny list is retained; add any block ids this server must never place.
+  deniedBlocks:
+    - "minecraft:command_block"
+    - "minecraft:chain_command_block"
+    - "minecraft:repeating_command_block"
+    - "minecraft:structure_block"
+    - "minecraft:structure_void"
+    - "minecraft:jigsaw"
+    - "minecraft:barrier"
+    - "minecraft:bedrock"
+    - "minecraft:end_portal"
+    - "minecraft:end_portal_frame"
+    - "minecraft:end_gateway"
+    - "minecraft:nether_portal"
+  allowAdminBlocks: false
+
+protections:
+  respectWorldBorder: true
+  # Never build here, regardless of WorldGuard flags (world:minX,minY,minZ:maxX,maxY,maxZ).
+  denyRegions:
+    - "plots:0,60,0:100,120,100"
+  denyWorldGuardRegions:
+    - "spawn"
+
+logging:
+  level: "INFO"
+  logModelPayloads: false

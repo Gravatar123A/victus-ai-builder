@@ -15,25 +15,31 @@ This is a monorepo for the three deliverables:
 | `panel-integration/` | Laravel drop-in for Victus Panel | PHP / Blade / routes | 4 |
 | `spec/` | Build DSL JSON Schema + protocol | JSON Schema 2020-12 | 1 |
 | `prompts/` | Versioned system prompts w/ few-shot DSL | Markdown | 1 |
-| `docs/` | Architecture, milestones, defaults, API notes | Markdown | 1 |
+| `evals/` | 30-prompt eval set + scoring rubric | JSONL + Markdown | 6 |
+| `deploy/` | Compose hardening, Caddyfile, example configs | Docker / YAML | 3, 6 |
+| `docs/` | Architecture, install/user guides, milestones, defaults, API notes | Markdown | 1, 6 |
 
 ## Status
 
-**Milestone 4 complete.** The **Builder UI** (`web/`, React 18 + Vite + Tailwind + Framer Motion +
-three.js) and the **panel integration** (`panel-integration/`, a drop-in patch set for the Victus
-Panel) are implemented. The UI ships in two forms from one codebase — a normal ESM build and a
-single-file **IIFE** bundle that the panel's React 16 container mounts as a server-page tab (or a
-signed short-lived iframe). It talks only to the gateway over REST + WebSocket. Both builds and
-`npm run typecheck` are green.
+**Milestone 6 complete — all six milestones are delivered.** This is a full implementation of the
+brief: plugin, gateway, panel UI and panel integration, with tests, prompts, an eval set, guides and
+deploy artifacts.
 
-The **Victus AI Gateway** (TypeScript / Node / Fastify, Postgres + Redis) remains implemented: it is
-the only component that holds the DeepSeek key, authenticates game servers (rotatable per-server WS
-tokens) and panel users (panel-signed JWT), runs the full AI pipeline (intent router → planner →
-parallel section builders → validate → estimate → preview → execute → verify/critic), enforces quotas
-and the monthly cost cap, records an audit log, and relays live stage events to the panel. Deployment
-artifacts are in place: `docker-compose.yml` (gateway + postgres + redis + caddy), `gateway/Dockerfile`,
-`deploy/Caddyfile` and `spec/openapi.yaml`. The gateway has **99 offline vitest tests** (including a
-mocked-LLM end-to-end pipeline test) and a clean typecheck.
+The **Builder UI** (`web/`, React 18 + Vite + Tailwind + Framer Motion + three.js) and the **panel
+integration** (`panel-integration/`, a drop-in patch set) ship in two forms from one codebase — a
+normal ESM build and a single-file **IIFE** bundle that the panel's React 16 container mounts as a
+server-page tab (or a signed short-lived iframe). It talks only to the gateway over REST + WebSocket.
+Both builds, `npm run typecheck` and the gzip **performance budget** (`npm run budget`) are green. The
+UI ships **i18n scaffolding** (typed `t()` + `en` dictionary) and an **accessibility pass** (skip
+link, landmarks, aria on dialogs/live regions, reduced-motion) — see [`docs/I18N.md`](docs/I18N.md)
+and [`docs/ACCESSIBILITY.md`](docs/ACCESSIBILITY.md).
+
+The **Victus AI Gateway** (TypeScript / Node / Fastify, Postgres + Redis) is the only component that
+holds the DeepSeek key, authenticates game servers (rotatable per-server WS tokens) and panel users
+(panel-signed JWT), runs the full AI pipeline (intent router → planner → parallel section builders →
+validate → estimate → preview → execute → verify/critic), enforces quotas and the monthly cost cap,
+records an audit log, and relays live stage events to the panel. It has **107 offline vitest tests**
+(including a mocked-LLM end-to-end pipeline test and the eval scorer) and a clean typecheck.
 
 Earlier milestones remain green: the Paper-free plugin core, executor, undo/redo, preview, NBT codec
 and `.schem` reader/writer are covered by **137 offline plugin tests**, and the Paper glue compiles
@@ -46,10 +52,14 @@ diff ops dispatched as `edit.apply`, and the post-placement critic loop (`region
 `POST /api/v1/servers/{id}/scan` and `/edit`, plus `/api/v1/jobs/{jobId}/undo|redo`, back the panel's
 Edit and History tabs; `continueFrom` on job submission feeds the previous plan back to the planner.
 
-Next: **Milestone 6** — polished install/user guides, a 30-prompt eval set + rubric, example configs
-and hardening. See
-[`docs/MILESTONES.md`](docs/MILESTONES.md), [`docs/gateway.md`](docs/gateway.md),
-[`docs/DEFAULTS.md`](docs/DEFAULTS.md) and
+**Milestone 6 (polish) is landed:** a 30-prompt **eval set + rubric** (`evals/`, `npm run eval`),
+**install and user guides** ([`docs/INSTALL.md`](docs/INSTALL.md),
+[`docs/USER-GUIDE.md`](docs/USER-GUIDE.md)), **example deploy configs** (`deploy/examples/`) with a
+hardened `docker-compose.yml`, and the accessibility / i18n / performance work above.
+
+Start here: [`docs/INSTALL.md`](docs/INSTALL.md) to deploy, [`docs/USER-GUIDE.md`](docs/USER-GUIDE.md)
+to use it, then [`docs/MILESTONES.md`](docs/MILESTONES.md), [`docs/gateway.md`](docs/gateway.md),
+[`docs/EVALS.md`](docs/EVALS.md), [`docs/DEFAULTS.md`](docs/DEFAULTS.md) and
 [`docs/plugin-gateway-protocol.md`](docs/plugin-gateway-protocol.md).
 
 ## Confirmed decisions (from the kickoff Q&A)
@@ -85,10 +95,12 @@ cd plugin && ./gradlew test build        # Windows: gradlew.bat test build
 
 # Gateway (needs Node 22+)
 cd gateway && npm ci && npm run dev
+cd gateway && npm run eval              # score the 30-prompt eval set (offline scorecard)
 
 # Web UI (needs Node 22+)
 cd web && npm ci && npm run dev             # dev server (VITE_USE_MOCK=1 for no gateway)
 cd web && npm run build && npm run build:iife   # ESM build + single-file IIFE build
+cd web && npm run budget                    # gzip performance-budget gate
 ```
 
 The panel integration is a patch set, not a package: copy the files in

@@ -19,28 +19,35 @@ const TOAST_TONE = {
 } as const;
 
 export function Toaster(): JSX.Element {
-  const { toasts, dismissToast } = useApp();
+  const { toasts, dismissToast, t } = useApp();
   return (
-    <div className="pointer-events-none fixed bottom-4 right-4 z-[60] flex w-[min(92vw,360px)] flex-col gap-2">
+    <div
+      role="region"
+      aria-label="Notifications"
+      aria-live="polite"
+      aria-atomic="false"
+      className="pointer-events-none fixed bottom-4 right-4 z-[60] flex w-[min(92vw,360px)] flex-col gap-2"
+    >
       <AnimatePresence>
-        {toasts.map((t) => {
-          const Icon = TOAST_ICON[t.kind];
+        {toasts.map((t2) => {
+          const Icon = TOAST_ICON[t2.kind];
           return (
             <motion.div
-              key={t.id}
+              key={t2.id}
+              role={t2.kind === 'error' ? 'alert' : 'status'}
               layout
               initial={{ opacity: 0, y: 16, scale: 0.97 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, x: 24 }}
-              className={cn('vb-card pointer-events-auto flex items-start gap-3 border p-3', TOAST_TONE[t.kind])}
+              className={cn('vb-card pointer-events-auto flex items-start gap-3 border p-3', TOAST_TONE[t2.kind])}
             >
-              <Icon className="mt-0.5 h-4 w-4 shrink-0" />
+              <Icon className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
               <div className="min-w-0 flex-1">
-                <p className="text-sm font-medium text-content">{t.title}</p>
-                {t.body && <p className="mt-0.5 break-words text-xs text-content-muted">{t.body}</p>}
+                <p className="text-sm font-medium text-content">{t2.title}</p>
+                {t2.body && <p className="mt-0.5 break-words text-xs text-content-muted">{t2.body}</p>}
               </div>
-              <button className="rounded-md p-0.5 text-content-muted hover:text-content" onClick={() => dismissToast(t.id)} aria-label="Dismiss">
-                <X className="h-3.5 w-3.5" />
+              <button className="rounded-md p-0.5 text-content-muted hover:text-content" onClick={() => dismissToast(t2.id)} aria-label={t('toast.dismiss')}>
+                <X className="h-3.5 w-3.5" aria-hidden />
               </button>
             </motion.div>
           );
@@ -55,6 +62,8 @@ export function BusyOverlay({ label }: { label: string }): JSX.Element {
     <motion.div
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
+      role="status"
+      aria-live="polite"
       className="absolute inset-0 z-20 flex items-center justify-center rounded-2xl bg-bg-base/60 backdrop-blur-sm"
     >
       <div className="flex items-center gap-2 text-xs text-content-muted">

@@ -55,7 +55,7 @@ Deploy artifacts: `docker-compose.yml` (gateway + postgres + redis + caddy), `ga
 `gateway/prompts.lock.json`. See [`docs/gateway.md`](gateway.md) for the runbook and
 [`gateway/README.md`](../gateway/README.md) for layout.
 
-## Milestone 4 — Panel UI + integration  ← **current (complete)**
+## Milestone 4 — Panel UI + integration
 
 - [x] React 18 + Vite SPA (dark glassmorphism, Victus tokens), Ctrl+K palette, light/dark/custom
 - [x] Streaming stage timeline, live 3D voxel preview (three.js), region picker, job manager
@@ -91,8 +91,22 @@ the plugin on behalf of a job's owner.
 
 ## Milestone 6 — Polish, docs, tests
 
-- [ ] Integration test with a mocked LLM
-- [ ] Eval set: 30 varied build/edit prompts + scoring rubric
-- [ ] Install guide (Victus admins) + user guide
-- [ ] Example configs, example `.env`, docker-compose hardening
-- [ ] Accessibility pass, i18n scaffolding, performance budget
+- [x] Integration test with a mocked LLM — `gateway/test/pipeline-mock-llm.test.ts` runs the real
+      Agents + Orchestrator + prompt loading against a scripted model and asserts the composed plan
+      passes the JSON Schema and the semantic validator
+- [x] Eval set: 30 varied build/edit prompts + scoring rubric — `evals/prompts.jsonl` (18 build + 12
+      edit-family, one per intent), `evals/RUBRIC.md`, fixtures + `gateway/src/evals/*` scorer,
+      `gateway/test/evals.test.ts` (8 tests), `npm run eval` scorecard
+- [x] Install guide (Victus admins) + user guide — [`docs/INSTALL.md`](INSTALL.md),
+      [`docs/USER-GUIDE.md`](USER-GUIDE.md)
+- [x] Example configs, example `.env`, docker-compose hardening — `deploy/examples/`
+      (`docker-compose.prod.yml`, `gateway.env.example`, `victusbuilder-config.yml`); base
+      `docker-compose.yml` now runs no-new-privileges + capped logs + a read-only gateway with a tmpfs
+- [x] Accessibility pass, i18n scaffolding, performance budget — skip link + landmarks + aria on
+      dialogs/live regions + reduced-motion ([`docs/ACCESSIBILITY.md`](ACCESSIBILITY.md)); typed
+      translator with `en` dictionary ([`docs/I18N.md`](I18N.md)); gzip budget gate
+      (`web/perf-budget.json` + `npm run budget`, [`docs/PERFORMANCE.md`](PERFORMANCE.md))
+
+Delivery: gateway **107 offline vitest tests** (99 pipeline/auth/dsl + 8 eval) across 17 files and
+plugin **137**, both green; web `typecheck` + `build` + `build:iife` + `budget` green. Guides, rubric
+and example configs are real files with no placeholders.

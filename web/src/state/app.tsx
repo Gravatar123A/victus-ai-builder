@@ -13,6 +13,7 @@ import { MockApi } from '../api/mock';
 import { PanelSocket, type ConnectionState } from '../api/ws';
 import type { PanelWsMessage, Server } from '../api/types';
 import { applyThemePreferences, loadThemePreferences, type ThemePreferences } from '../theme/theme';
+import { makeT, resolveLocale, type LocaleId, type TranslateFn } from '../i18n';
 
 export interface Toast {
   id: string;
@@ -38,6 +39,11 @@ interface AppContextValue {
 
   can(permission: 'view' | 'build' | 'edit' | 'undo' | 'admin'): boolean;
 
+  /** Active UI locale and its translator (i18n scaffolding — `en` ships today). */
+  locale: LocaleId;
+  setLocale(locale: LocaleId): void;
+  t: TranslateFn;
+
   connection: ConnectionState;
   /** Subscribe to live panel messages for the active server. Returns an unsubscribe fn. */
   onMessage(handler: (msg: PanelWsMessage) => void): () => void;
@@ -49,6 +55,19 @@ interface AppContextValue {
 
 const AppContext = createContext<AppContextValue | null>(null);
 
+const LOCALE_KEY = 'victus-builder-locale';
+
+function loadLocale(): LocaleId {
+  if (typeof localStorage === 'undefined') {
+    return resolveLocale();
+  }
+  try {
+    return resolveLocale(localStorage.getItem(LOCALE_KEY), typeof navigator !== 'undefined' ? navigator.language : null);
+  } catch {
+    return resolveLocale();
+  }
+}
+
 export function AppProvider({ children }: { children: ReactNode }): JSX.Element {
   const rt = useMemo(() => resolveRuntime(), []);
   const api = useMemo<Api>(() => (rt.mock ? new MockApi() : new GatewayClient(rt)), [rt]);
@@ -56,6 +75,20 @@ export function AppProvider({ children }: { children: ReactNode }): JSX.Element 
 
   const [theme, setTheme] = useState<ThemePreferences>(() => loadThemePreferences());
   useEffect(() => applyThemePreferences(theme), [theme]);
+
+  const [locale, setLocaleState] = useState<LocaleId>(() => loadLocale());
+  const t = useMemo(() => makeT(locale), [locale]);
+  useEffect(() => {
+    if (typeof document !== 'undefined') {
+      document.documentElement.lang = locale;
+    }
+    try {
+      localStorage.setItem(LOCALE_KEY, locale);
+    } catch {
+      /* ignore quota / private mode */
+    }
+  }, [locale]);
+  const setLocale = useCallback((next: LocaleId) => setLocaleState(next), []);
 
   const [servers, setServers] = useState<Server[]>([]);
   const [serversLoading, setServersLoading] = useState(true);
@@ -146,6 +179,9 @@ export function AppProvider({ children }: { children: ReactNode }): JSX.Element 
     setServerId,
     reloadServers,
     can,
+    locale,
+    setLocale,
+    t,
     connection,
     onMessage,
     toasts,

@@ -47,3 +47,16 @@
     @apply vb-btn border border-line bg-bg-muted/40 text-content hover:border-line-strong;
   }
 }
+
+/* Accessibility: honour the OS "reduce motion" setting — Framer Motion also checks this via
+   useReducedMotion, but this catches CSS transitions/animations the app does not control. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
+}

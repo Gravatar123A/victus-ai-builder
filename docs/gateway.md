@@ -112,7 +112,7 @@ Health: `GET /healthz` (liveness) and `GET /readyz` (Postgres + Redis + connecte
 ## Tests
 
 ```bash
-cd gateway && npm test          # vitest, 99 tests, fully offline
+cd gateway && npm test          # vitest, 107 tests, fully offline
 ```
 
 - unit tests cover the JSON repair, prompt splitting, the DeepSeek client (retries, streaming,
@@ -123,7 +123,9 @@ cd gateway && npm test          # vitest, 99 tests, fully offline
   validator — the mocked-LLM integration test;
 - `test/jobs-edit.test.ts` exercises the `region.request` ↔ `region.result` round-trip (including the
   timeout) and the critic fix dispatch; `test/pipeline-edit.test.ts` drives `runEdit` + `critique`
-  against a scripted editor/critic and checks `priorPlanContext`.
+  against a scripted editor/critic and checks `priorPlanContext`;
+- `test/evals.test.ts` validates the 30-prompt eval set and the deterministic rubric scorer
+  (`src/evals/`); run the scorecard with `npm run eval` (see [`evals/README.md`](../evals/README.md)).
 
 ## Not in Milestone 3
 

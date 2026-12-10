@@ -16,7 +16,8 @@
     "test:watch": "vitest",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "migrate": "node dist/store/migrate.js",
-    "token": "node dist/auth/cli.js"
+    "token": "node dist/auth/cli.js",
+    "eval": "node dist/evals/cli.js"
   },
   "dependencies": {
     "@fastify/cors": "^10.0.1",

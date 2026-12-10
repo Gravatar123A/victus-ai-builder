@@ -1,0 +1,10 @@
+{
+  "$comment": "Performance budgets, in KiB of gzip-compressed output. Run `npm run build && npm run build:iife && npm run budget`. Limits are ceiling values for the largest matching artifact; a rule that matches no file fails so a rename is caught.",
+  "artifacts": [
+    { "name": "SPA JavaScript", "glob": "dist/assets/*.js", "limitKb": 300 },
+    { "name": "SPA CSS", "glob": "dist/assets/*.css", "limitKb": 15 },
+    { "name": "SPA HTML", "glob": "dist/index.html", "limitKb": 2 },
+    { "name": "IIFE bundle", "glob": "dist-iife/*.iife.js", "limitKb": 300 },
+    { "name": "IIFE CSS", "glob": "dist-iife/*.css", "limitKb": 15 }
+  ]
+}
