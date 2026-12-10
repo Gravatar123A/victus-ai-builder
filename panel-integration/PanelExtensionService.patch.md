@@ -25,6 +25,7 @@ self::AI_BUILDER => [
     'type' => 'ai',
     'category' => 'Automation & AI',
     'minecraft_only' => true,
+    'default_enabled' => false,
 ],
 ```
 
@@ -35,8 +36,11 @@ Notes:
 - `minecraft_only: true` seeds `nest_ids` with the Minecraft nests (see `minecraftNestIds()` in
   `configuration()`), so a fresh install only offers the tab on Minecraft servers. Admins can widen
   or narrow this per nest/egg/server at `/admin/extensions`.
-- **No `default_enabled`** — like the other Minecraft-only features, it starts disabled until an
-  admin enables it. That is the desired opt-in behaviour.
+- **`default_enabled => false` — explicit opt-in.** `PanelExtensionService::configuration()` computes
+  `enabled` as `(bool) ($definition['default_enabled'] ?? true)`, so an entry with **no**
+  `default_enabled` (like the installers) is actually **enabled by default**. To keep the AI Builder
+  hidden until an admin turns it on, we set `default_enabled => false` explicitly. Admins enable and
+  scope it per nest/egg/server at `/admin/extensions`.
 
 ## Why no other backend change is needed
 
