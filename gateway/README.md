@@ -7,7 +7,7 @@ pipeline, enforces quotas, and relays live events between the panel UI and plugi
 > **Status: Milestone 3 (gateway) implemented.** REST + two WebSocket endpoints, the full AI pipeline
 > (intent router → planner → parallel section builders → validate → estimate → preview → execute →
 > verify/critic), quotas, usage/cost tracking, audit log, library and admin controls are all in place
-> and covered by offline tests (`npm test`, 78 tests, no network/DB required).
+> and covered by offline tests (`npm test`, 99 tests, no network/DB required).
 
 ## Layout
 

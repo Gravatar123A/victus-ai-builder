@@ -112,15 +112,18 @@ Health: `GET /healthz` (liveness) and `GET /readyz` (Postgres + Redis + connecte
 ## Tests
 
 ```bash
-cd gateway && npm test          # vitest, 78 tests, fully offline
+cd gateway && npm test          # vitest, 99 tests, fully offline
 ```
 
 - unit tests cover the JSON repair, prompt splitting, the DeepSeek client (retries, streaming,
-  usage), crypto/JWT, the DSL validator + estimator + compose/preview, cost, the section scheduler
-  and the WS hub;
+  usage), crypto/JWT, the DSL validator + estimator + compose/preview, cost, the section scheduler,
+  the WS hub, and the Milestone 5 scan helpers + edit/scan/undo routes;
 - `test/pipeline-mock-llm.test.ts` runs the **real** Agents + Orchestrator + prompt loading against a
   scripted fake model and asserts the composed plan satisfies both the JSON Schema and the semantic
-  validator — the mocked-LLM integration test.
+  validator — the mocked-LLM integration test;
+- `test/jobs-edit.test.ts` exercises the `region.request` ↔ `region.result` round-trip (including the
+  timeout) and the critic fix dispatch; `test/pipeline-edit.test.ts` drives `runEdit` + `critique`
+  against a scripted editor/critic and checks `priorPlanContext`.
 
 ## Not in Milestone 3
 
