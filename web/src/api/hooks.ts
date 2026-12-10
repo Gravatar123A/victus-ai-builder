@@ -86,6 +86,8 @@ export function useJob(jobId: string | null): AsyncState<Job> {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [onMessage, jobId],
   );
+  // Recover terminal results even if the socket dropped or the result preceded subscription.
+  usePoll(state, 3000, Boolean(jobId && (!state.data || state.data.id !== jobId || ACTIVE_STATUSES.has(state.data.status))));
   return state;
 }
 

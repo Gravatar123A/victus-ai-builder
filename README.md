@@ -40,11 +40,11 @@ The **Victus AI Gateway** (TypeScript / Node / Fastify, Postgres + Redis) is the
 holds the DeepSeek key, authenticates game servers (rotatable per-server WS tokens) and panel users
 (panel-signed JWT), runs the full AI pipeline (intent router → planner → parallel section builders →
 validate → estimate → preview → execute → verify/critic), enforces quotas and the monthly cost cap,
-records an audit log, and relays live stage events to the panel. It has **107 offline vitest tests**
+records an audit log, and relays live stage events to the panel. It has **128 offline vitest tests**
 (including a mocked-LLM end-to-end pipeline test and the eval scorer) and a clean typecheck.
 
 Earlier milestones remain green: the Paper-free plugin core, executor, undo/redo, preview, NBT codec
-and `.schem` reader/writer are covered by **137 offline plugin tests**, and the Paper glue compiles
+and `.schem` reader/writer are covered by **141 offline plugin tests**, and the Paper glue compiles
 against `paper-api:1.21.11-R0.1-SNAPSHOT`.
 
 **Milestone 5 (edit mode) is landed:** targeted diff edits run over the plugin's outbound socket. The

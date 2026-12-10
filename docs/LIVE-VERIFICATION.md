@@ -45,3 +45,29 @@ Target: `https://control.victuscloud.com/server/ed1887a0/ai-builder` (legacy URL
   restarts still need acceptance work. Plugin history currently lives in memory.
 
 Do not describe every feature as verified based only on healthy services or mocked pipeline tests.
+
+## Deployment and regression results
+
+- Panel commit `14350821` deployed successfully through Actions run `48586139741` on both configured
+  panel hosts. Its new eligibility tests passed: 3 tests, 9 assertions. Local panel typecheck and
+  production build passed; the build retained existing webpack warnings.
+- Gateway/plugin changes in `5f10159` were deployed. Gateway: 128 passing tests and TypeScript build.
+  Plugin: 141 passing tests and a successful Java 21 build. The direct plugin download and the test
+  server's installed jar matched SHA-256 `0c8cf347cac220241785c33d643c42e33dad1b500a68a5b6bc5943747e6d5d1b`.
+- The test server had zero online players before restart. The updated plugin loaded, connected,
+  and served another live region scan successfully.
+- A session minted by the deployed panel carried the correct server scope and was accepted by the
+  gateway (200). Both panel controllers rejected a real Code Host server (403), and its builder
+  feature was hidden while the Minecraft target's feature remained visible.
+- Cross-server gateway REST access returned 403. A valid scoped WebSocket received its welcome;
+  attempting to subscribe to another server closed it with code 4003.
+- Undo against the failed, unplaced test job returned a real plugin refusal (422), proving the
+  acknowledgement path works while the panel owner is offline. No world changes were made.
+- The actual panel iframe renderer and production IIFE bundle were exercised in a local browser
+  with the mock gateway. A build reached `done`; the parent page retained its colors. One browser
+  console MutationObserver error had no source attribution, so this check does not claim a clean
+  console or substitute for a signed-in production UI test.
+- Active job detail now polls until a terminal status, recovering results missed during a socket
+  disconnection. The final IIFE build, frontend typecheck and gzip budget passed.
+- The user explicitly chose to finish deployment and leave live AI generation tests pending until
+  provider funding is available. No further provider calls were made after that decision.
