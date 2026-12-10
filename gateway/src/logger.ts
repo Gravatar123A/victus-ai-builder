@@ -1,0 +1,19 @@
+import pino from 'pino';
+
+/**
+ * Structured logger. Model prompts/completions are NEVER logged at info: user text is untrusted and
+ * may contain secrets. Payload logging is opt-in and truncated (see {@link redactPayload}).
+ */
+export const logger = pino({
+  level: process.env.LOG_LEVEL ?? 'info',
+  base: undefined,
+  timestamp: pino.stdTimeFunctions.isoTime,
+});
+
+/** Truncate user/model text to a safe, non-reversible preview for debug logs. */
+export function redactPayload(text: string, max = 200): string {
+  if (text.length <= max) {
+    return text;
+  }
+  return `${text.slice(0, max)}…(${text.length} chars)`;
+}

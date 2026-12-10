@@ -1,0 +1,86 @@
+/*
+ * Victus Panel token mirror. The real values come from the panel's GlobalStylesheet.ts /
+ * tailwind.config.js (see docs/panel-notes.md). When the SPA runs inside a panel tab, the container
+ * copies the live values onto <html> as `--vb-*`; standalone it uses these defaults.
+ *
+ * Mode is driven by [data-vb-mode="dark|light"] and accent by [data-vb-accent="<name>"] on <html>.
+ */
+
+:root {
+  --vb-accent-name: violet;
+  --vb-accent: 168 85 247; /* #a855f7 */
+  --vb-accent-soft: rgba(168, 85, 247, 0.18);
+
+  /* RGB triplets so Tailwind opacity modifiers (`bg-bg-muted/40`) work. */
+  --vb-bg-base: 8 8 12;
+  --vb-bg-elevated: 18 17 24;
+  --vb-bg-card: 18 17 24;
+  --vb-bg-muted: 29 28 36;
+  --vb-border: 255 255 255;
+  --vb-border-strong: 255 255 255;
+  --vb-text: 245 243 255;
+  --vb-text-muted: 255 255 255;
+
+  --vb-glass-blur: 20px;
+  --vb-glass-saturate: 145%;
+  --vb-radius: 14px;
+  --vb-font-sans: 'IBM Plex Sans', ui-sans-serif, system-ui, sans-serif;
+  --vb-font-mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
+}
+
+/* --- accent presets (the 15 the panel offers) ------------------------------ */
+[data-vb-accent='violet'] { --vb-accent: 168 85 247; --vb-accent-soft: rgba(168, 85, 247, 0.18); }
+[data-vb-accent='cyan'] { --vb-accent: 6 182 212; --vb-accent-soft: rgba(6, 182, 212, 0.18); }
+[data-vb-accent='emerald'] { --vb-accent: 34 197 94; --vb-accent-soft: rgba(34, 197, 94, 0.18); }
+[data-vb-accent='rose'] { --vb-accent: 244 63 94; --vb-accent-soft: rgba(244, 63, 94, 0.18); }
+[data-vb-accent='amber'] { --vb-accent: 245 158 11; --vb-accent-soft: rgba(245, 158, 11, 0.18); }
+[data-vb-accent='blue'] { --vb-accent: 59 130 246; --vb-accent-soft: rgba(59, 130, 246, 0.18); }
+[data-vb-accent='teal'] { --vb-accent: 20 184 166; --vb-accent-soft: rgba(20, 184, 166, 0.18); }
+[data-vb-accent='indigo'] { --vb-accent: 99 102 241; --vb-accent-soft: rgba(99, 102, 241, 0.18); }
+[data-vb-accent='fuchsia'] { --vb-accent: 217 70 239; --vb-accent-soft: rgba(217, 70, 239, 0.18); }
+[data-vb-accent='orange'] { --vb-accent: 249 115 22; --vb-accent-soft: rgba(249, 115, 22, 0.18); }
+[data-vb-accent='sky'] { --vb-accent: 14 165 233; --vb-accent-soft: rgba(14, 165, 233, 0.18); }
+[data-vb-accent='lime'] { --vb-accent: 132 204 22; --vb-accent-soft: rgba(132, 204, 22, 0.18); }
+[data-vb-accent='red'] { --vb-accent: 239 68 68; --vb-accent-soft: rgba(239, 68, 68, 0.18); }
+[data-vb-accent='slate'] { --vb-accent: 100 116 139; --vb-accent-soft: rgba(100, 116, 139, 0.18); }
+[data-vb-accent='mono'] { --vb-accent: 212 212 216; --vb-accent-soft: rgba(212, 212, 216, 0.18); }
+
+/* --- light mode ------------------------------------------------------------ */
+[data-vb-mode='light'] {
+  --vb-bg-base: 246 245 251;
+  --vb-bg-elevated: 255 255 255;
+  --vb-bg-card: 255 255 255;
+  --vb-bg-muted: 240 239 246;
+  --vb-border: 16 12 28;
+  --vb-border-strong: 16 12 28;
+  --vb-text: 22 18 31;
+  --vb-text-muted: 22 18 31;
+}
+
+.vb-glass {
+  background: rgb(var(--vb-bg-card) / 0.88);
+  backdrop-filter: blur(var(--vb-glass-blur)) saturate(var(--vb-glass-saturate));
+  -webkit-backdrop-filter: blur(var(--vb-glass-blur)) saturate(var(--vb-glass-saturate));
+  border: 1px solid rgb(var(--vb-border) / 0.08);
+}
+
+.vb-scroll::-webkit-scrollbar { width: 10px; height: 10px; }
+.vb-scroll::-webkit-scrollbar-thumb {
+  background: rgb(var(--vb-border-strong) / 0.14);
+  border-radius: 999px;
+  border: 3px solid transparent;
+  background-clip: content-box;
+}
+.vb-scroll::-webkit-scrollbar-track { background: transparent; }
+
+.vb-grid-bg {
+  background-image:
+    radial-gradient(1200px 500px at 10% -10%, rgb(var(--vb-accent) / 0.14), transparent 60%),
+    linear-gradient(rgb(var(--vb-border) / 0.08) 1px, transparent 1px),
+    linear-gradient(90deg, rgb(var(--vb-border) / 0.08) 1px, transparent 1px);
+  background-size: 100% 100%, 28px 28px, 28px 28px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.001ms !important; animation-iteration-count: 1 !important; }
+}

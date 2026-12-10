@@ -1,0 +1,48 @@
+name: VictusBuilder
+version: '${version}'
+main: com.victus.builder.plugin.VictusBuilderPlugin
+api-version: '1.21'
+author: Victus Cloud
+description: AI-powered Minecraft building for Victus-hosted servers, driven from the Victus Panel.
+website: https://victus.example
+load: POSTWORLD
+# NOTE: folia-supported is false until per-region placement dispatch lands. The plugin already
+# uses Paper's regionised scheduler API, but the placer still drains a whole job from one thread,
+# which is only safe on Paper (single main thread). Set to true once jobs are partitioned per region.
+folia-supported: false
+
+# Soft integrations are declared in code, not here, so the plugin still loads when they are absent.
+softdepend:
+  - WorldEdit
+  - FastAsyncWorldEdit
+  - WorldGuard
+
+commands:
+  vbuild:
+    description: Victus AI Builder root command (build, edit, undo, redo, jobs, wand, confirm, stop, reload).
+    usage: /vbuild <subcommand> [args]
+    aliases: [vb, victusbuilder]
+    permission: victusbuilder.use
+
+permissions:
+  victusbuilder.use:
+    description: Use /vbuild and the natural-language builder.
+    default: true
+  victusbuilder.view:
+    description: View job status, previews and the history timeline.
+    default: true
+  victusbuilder.build:
+    description: Start new build jobs.
+    default: op
+  victusbuilder.edit:
+    description: Apply edit-mode diffs to existing builds.
+    default: op
+  victusbuilder.undo:
+    description: Undo and redo the player's own jobs.
+    default: op
+  victusbuilder.admin:
+    description: Manage all jobs, approve pending jobs, change limits, toggle the kill switch.
+    default: op
+  victusbuilder.bypass.limits:
+    description: Bypass per-player block caps and cooldowns (still respects the global kill switch).
+    default: false

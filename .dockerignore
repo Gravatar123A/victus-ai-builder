@@ -1,0 +1,18 @@
+# Build context is the repo root. Keep the image small and free of secrets.
+.git
+.gitignore
+**/node_modules
+gateway/dist
+gateway/coverage
+gateway/.env
+gateway/.env.*
+!.env.example
+plugin/build
+plugin/.gradle
+.build-verify
+.libs
+**/.temp
+*.log
+docs
+web/node_modules
+web/dist

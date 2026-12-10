@@ -1,0 +1,39 @@
+{
+  "generatedBy": "scripts/prompt-lock.mjs",
+  "algorithm": "sha256",
+  "promptDir": "prompts/",
+  "count": 6,
+  "combinedHash": "6f6440e63c273eff2f91eeb3312bc46b1d175037fa368cde3b4862ce4207315c",
+  "prompts": {
+    "README.md": {
+      "contentHash": "191f3a6ff3217ee80476d12954b7aa79e87626217a5317d191a6587e7e5c76a0",
+      "staticPrefixHash": "14997481f81bc6ee987eaa79ccc975f3d30bb2565ed7889f52c125f13f4c344b",
+      "bytes": 2083
+    },
+    "critic.v1.md": {
+      "contentHash": "26617bbf6605e28d360d198739abc7b93c15db9919fd0f448464fed4db14d68f",
+      "staticPrefixHash": "06ef360e3388034ce098283c529b3de0b2ab7b98052279f7d49e42cc5aa125dc",
+      "bytes": 3587
+    },
+    "editor.v1.md": {
+      "contentHash": "4baf5133fd55a59aad6eec035c503c8fdd93f35c1d65cbb09bf878d6ad766e44",
+      "staticPrefixHash": "41eec1be7036c7283c24f44659fc18ad52656317579b13cf58f762103b266f4e",
+      "bytes": 3319
+    },
+    "json-repair.v1.md": {
+      "contentHash": "66516f8cb976994f2a52e4276a117e7fb60fb017903d435c9660151098f0c5fa",
+      "staticPrefixHash": "6069f760e72d7f99cb4eacdd1b36bc57f09e26c13f69517f17e366acaceb97e5",
+      "bytes": 1927
+    },
+    "planner.v1.md": {
+      "contentHash": "34e57c6d7204506e09397cbcc5d6b63d1110fc7a1e4363a798ef2a7e1a2d146e",
+      "staticPrefixHash": "4ce1bd0858d052441a82861e27895c55c2393fac62084d51975d2489f19a81d7",
+      "bytes": 9367
+    },
+    "section-builder.v1.md": {
+      "contentHash": "0c2f2572441e7a775b09e8fe8e13e841c15a50d4e2ba3af18bc31349a12da6ad",
+      "staticPrefixHash": "6c3360061c78996a7b6fea792a8a77b6fbdb5bc67ccbdab48681063b80de9b92",
+      "bytes": 5130
+    }
+  }
+}

@@ -1,0 +1,95 @@
+name: victus-ai-builder
+
+# Victus AI Gateway stack. Deployed on Victus infrastructure; the panel and game servers connect to
+# it from outside. The DeepSeek key lives ONLY in this stack's `gateway` service environment.
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: victus
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-victus}
+      POSTGRES_DB: victus_ai
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U victus -d victus_ai"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    # `noeviction` because quota/concurrency counters must never be silently dropped.
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory-policy", "noeviction"]
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  gateway:
+    build:
+      context: .
+      dockerfile: gateway/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      # --- DeepSeek (the only place the key may live) ---
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:?set DEEPSEEK_API_KEY in .env}
+      DEEPSEEK_BASE_URL: ${DEEPSEEK_BASE_URL:-https://api.deepseek.com}
+      DEEPSEEK_BUILDER_MODEL: ${DEEPSEEK_BUILDER_MODEL:-deepseek-flash}
+      DEEPSEEK_PLANNER_MODEL: ${DEEPSEEK_PLANNER_MODEL:-deepseek-v4-pro}
+      DEEPSEEK_THINKING: ${DEEPSEEK_THINKING:-auto}
+      DEEPSEEK_REASONING_EFFORT: ${DEEPSEEK_REASONING_EFFORT:-high}
+      # --- storage ---
+      DATABASE_URL: postgres://victus:${POSTGRES_PASSWORD:-victus}@postgres:5432/victus_ai
+      REDIS_URL: redis://redis:6379
+      # --- auth ---
+      PANEL_SHARED_SECRET: ${PANEL_SHARED_SECRET:?set PANEL_SHARED_SECRET in .env}
+      PANEL_JWT_SECRET: ${PANEL_JWT_SECRET:?set PANEL_JWT_SECRET in .env}
+      CORS_ORIGINS: ${CORS_ORIGINS:-}
+      # --- quotas / limits ---
+      QUOTA_MONTHLY_TOKENS_PER_USER: ${QUOTA_MONTHLY_TOKENS_PER_USER:-0}
+      QUOTA_MONTHLY_TOKENS_PER_SERVER: ${QUOTA_MONTHLY_TOKENS_PER_SERVER:-0}
+      QUOTA_MONTHLY_COST_USD: ${QUOTA_MONTHLY_COST_USD:-0}
+      RATE_LIMIT_RPM: ${RATE_LIMIT_RPM:-60}
+      MAX_CONCURRENT_PER_SERVER: ${MAX_CONCURRENT_PER_SERVER:-1}
+      MAX_CONCURRENT_GLOBAL: ${MAX_CONCURRENT_GLOBAL:-8}
+      # --- behaviour / pricing ---
+      ADMIN_APPROVAL_ABOVE_BLOCKS: ${ADMIN_APPROVAL_ABOVE_BLOCKS:-250000}
+      MAX_BLOCKS_PER_JOB: ${MAX_BLOCKS_PER_JOB:-2000000}
+      AUTOFIX_ITERATIONS: ${AUTOFIX_ITERATIONS:-2}
+      PRICE_INPUT_PER_M_USD: ${PRICE_INPUT_PER_M_USD:-0.28}
+      PRICE_OUTPUT_PER_M_USD: ${PRICE_OUTPUT_PER_M_USD:-0.42}
+      PRICE_CACHE_HIT_PER_M_USD: ${PRICE_CACHE_HIT_PER_M_USD:-0.028}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    ports:
+      - "${GATEWAY_PORT:-8080}:8080"
+
+  # TLS terminator. Caddy proxies REST + the two WebSocket endpoints and renews certificates.
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on: [gateway]
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+
+volumes:
+  postgres-data:
+  redis-data:
+  caddy-data:
+  caddy-config:

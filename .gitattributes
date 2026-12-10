@@ -1,0 +1,16 @@
+# Normalize line endings: store LF in the repo, check out LF everywhere the toolchain expects it.
+# Gradle's `gradlew` wrapper is a POSIX shell script and must keep LF; Windows-only scripts keep CRLF.
+* text=auto eol=lf
+
+*.bat text eol=crlf
+
+# Binary assets — never touch.
+*.jar binary
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.webp binary
+*.ico binary
+*.woff binary
+*.woff2 binary

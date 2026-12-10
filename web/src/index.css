@@ -1,0 +1,49 @@
+@import './theme/victus.css';
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+  body {
+    margin: 0;
+    background: rgb(var(--vb-bg-base));
+    color: rgb(var(--vb-text));
+    font-family: var(--vb-font-sans);
+    -webkit-font-smoothing: antialiased;
+  }
+  :focus-visible {
+    outline: 2px solid rgb(var(--vb-accent));
+    outline-offset: 2px;
+    border-radius: 6px;
+  }
+}
+
+@layer components {
+  .vb-card {
+    @apply rounded-2xl vb-glass shadow-glass;
+  }
+  .vb-chip {
+    @apply inline-flex items-center gap-1.5 rounded-full border border-line px-2.5 py-1 text-xs font-medium;
+  }
+  .vb-input {
+    @apply w-full rounded-xl border border-line bg-bg-muted/60 px-3 py-2 text-sm text-content outline-none
+           placeholder:text-content-muted focus:border-accent/60 focus:ring-2 focus:ring-accent/25;
+  }
+  .vb-btn {
+    @apply inline-flex items-center justify-center gap-2 rounded-xl px-3.5 py-2 text-sm font-medium
+           transition disabled:cursor-not-allowed disabled:opacity-50;
+  }
+  .vb-btn-accent {
+    @apply vb-btn text-white shadow-glow;
+    background-image: linear-gradient(135deg, rgb(var(--vb-accent)), rgb(var(--vb-accent) / 0.7));
+  }
+  .vb-btn-ghost {
+    @apply vb-btn border border-line bg-bg-muted/40 text-content hover:border-line-strong;
+  }
+}

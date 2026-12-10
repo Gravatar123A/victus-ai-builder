@@ -1,0 +1,47 @@
+# --- Secrets (never commit) ---
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+secrets/
+*.secret
+
+# --- Java / Gradle ---
+.gradle/
+build/
+out/
+bin/
+*.class
+*.jar
+!**/gradle/wrapper/gradle-wrapper.jar
+
+# --- Node ---
+node_modules/
+dist/
+dist-iife/
+.next/
+*.tsbuildinfo
+npm-debug.log*
+yarn-error.log*
+
+# --- Editor / OS ---
+.idea/
+*.iml
+.vscode/
+.DS_Store
+Thumbs.db
+
+# --- Runtime output ---
+*.log
+tmp/
+.tmp/
+coverage/
+storage/jobs/
+storage/snapshots/
+storage/schematics/
+
+# --- Local build scratch ---
+.libs/
+.build-verify/

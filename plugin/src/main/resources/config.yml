@@ -1,0 +1,210 @@
+# ============================================================================
+# VictusBuilder — plugin configuration
+#
+# Every value here can also be read and changed at runtime by the panel UI and
+# the REST/WebSocket API (see spec/openapi later milestones). Changes made from
+# the UI are persisted back to this file. `config.yml` is the source of truth at
+# boot; other writers merge onto it.
+#
+# Reload in game:  /vbuild reload   (also reachable as POST /api/v1/servers/{id}/config/reload on
+# the gateway, which relays a `config.reload` message the plugin applies live — no restart).
+# ============================================================================
+
+# ---------------------------------------------------------------------------
+# Gateway connection
+# ---------------------------------------------------------------------------
+# The plugin opens an OUTBOUND WebSocket to the gateway. The gateway never
+# dials the game server. `token` is a rotatable per-server secret issued by the
+# panel; it is scoped to exactly one server UUID.
+gateway:
+  # wss:// in production, ws:// for local dev.
+  url: "wss://ai-builder.victus.example/ws/server"
+  # Leave blank to have the panel push the token at first login (recommended).
+  token: ""
+  # Seconds between reconnect attempts (exponential backoff caps at maxBackoff).
+  reconnectSeconds: 5
+  maxBackoffSeconds: 120
+  # Heartbeat interval; the gateway drops a socket silent for 3x this.
+  heartbeatSeconds: 20
+  # Fail closed if the gateway is unreachable: builds are refused, world is untouched.
+  failClosed: true
+  # TLS: pin the gateway certificate fingerprint (sha256, hex, no colons). Blank = system trust store.
+  tlsPin: ""
+
+# ---------------------------------------------------------------------------
+# Servers / identity advertised to the gateway
+# ---------------------------------------------------------------------------
+server:
+  # Unique id assigned by the panel. Auto-filled when the panel provisions the plugin.
+  id: ""
+  # Human label shown in the panel job list.
+  name: ""
+
+# ---------------------------------------------------------------------------
+# AI (informational here — the gateway owns the DeepSeek key)
+# ---------------------------------------------------------------------------
+# The plugin NEVER sees the model API key. These values are shown in the UI and
+# can be overridden per-server from the panel; the gateway enforces them.
+ai:
+  builderModel: "deepseek-flash"
+  plannerModel: "deepseek-v4-pro"
+  # "disabled" | "enabled" | "auto"
+  thinking: "auto"
+  # "low" | "high" | "max" — only used when thinking is enabled.
+  reasoningEffort: "high"
+  # Preview pass shown before placement: "ghost" | "auto" | "none".
+  preview: "ghost"
+  # Verifier/critic refinement passes after placement (0 disables).
+  autoFixIterations: 2
+  # Show a cost (blocks + tokens + estimated $) before running a large job.
+  estimateBeforeRun: true
+  # Above this block count, always require an explicit confirmation.
+  confirmAboveBlocks: 50000
+  # Require an admin to approve jobs above this size when approval mode is on.
+  adminApprovalAboveBlocks: 250000
+
+# ---------------------------------------------------------------------------
+# Build limits
+# ---------------------------------------------------------------------------
+limits:
+  # Hard cap per job. Requests beyond this are auto-scoped down and reported.
+  maxBlocksPerJob: 2000000
+  # Bounding box volume cap (x * y * z).
+  maxJobVolume: 100663296   # 512 * 384 * 512
+  maxHeight: 384
+  # Sections/ops caps guard against runaway model output.
+  maxSections: 64
+  maxOps: 20000
+  # Per-player and per-server cooldowns (seconds).
+  playerCooldownSeconds: 15
+  serverConcurrentJobs: 1
+  maxJobsQueued: 20
+  # Worlds where the builder is allowed. Empty = all worlds.
+  allowedWorlds: []
+  # Keep natural terrain where the structure meets the ground instead of carving a hard line.
+  keepNaturalTerrain: true
+  # replacePolicy: keep-natural | replace-all | air-only | above-surface
+  replacePolicy: "keep-natural"
+
+# ---------------------------------------------------------------------------
+# Execution / performance safety
+# ---------------------------------------------------------------------------
+execution:
+  # Blocks written per tick at full speed; auto-throttled when the server lags.
+  blocksPerTick: 400
+  # Target MSPT ceiling. The placer slows down past this so the server never tanks.
+  tickBudgetMs: 25
+  # Load at most N chunks per tick while placing far from players.
+  chunksPerTick: 4
+  # Only place inside chunks that are loaded; suspend (don't force-load) otherwise.
+  requireLoadedChunks: true
+  # Defer light updates and batch them (much cheaper). true = update immediately.
+  immediateLighting: false
+  # Percent of max heap the compiled op stream may occupy before the job is paused.
+  memoryCapPercent: 70
+  # Resume a paused/interrupted job automatically after a restart.
+  resumeAfterRestart: true
+
+# ---------------------------------------------------------------------------
+# Undo / history retention
+# ---------------------------------------------------------------------------
+history:
+  # Keep the last N jobs per player for undo/redo.
+  undoRetentionJobs: 25
+  undoRetentionDays: 7
+  undoRetentionBytes: 2147483648   # 2 GiB
+  # Snapshot regions before they are modified so undo is exact.
+  snapshotBefore: true
+
+# ---------------------------------------------------------------------------
+# Safety
+# ---------------------------------------------------------------------------
+safety:
+  # Global kill switch: true refuses every new job immediately. Toggleable in the UI.
+  killSwitch: false
+  # Require explicit confirmation (/vbuild confirm or a clickable chat button) before placing.
+  requireConfirmation: true
+  # Write an audit-log line (who, what, where, cost) for every job and undo.
+  auditLog: true
+  # Treat all model/user text as untrusted: never run it as a command, never eval it.
+  allowOnlyRegisteredGenerators: true
+  # Strip protected regions before placement (WorldGuard/claims). Advisory only if no provider.
+  respectProtections: true
+  # Block ids that are never allowed as build material, regardless of admin flags.
+  deniedBlocks:
+    - "minecraft:command_block"
+    - "minecraft:chain_command_block"
+    - "minecraft:repeating_command_block"
+    - "minecraft:structure_block"
+    - "minecraft:structure_void"
+    - "minecraft:jigsaw"
+    - "minecraft:barrier"
+    - "minecraft:bedrock"
+    - "minecraft:end_portal"
+    - "minecraft:end_portal_frame"
+    - "minecraft:end_gateway"
+    - "minecraft:nether_portal"
+  # Allowed only when an admin enables admin blocks.
+  adminOnlyBlocks:
+    - "minecraft:tnt"
+    - "minecraft:light"
+    - "minecraft:spawner"
+    - "minecraft:budding_amethyst"
+  allowAdminBlocks: false
+
+# ---------------------------------------------------------------------------
+# Region protection (honoured when safety.respectProtections is true)
+# ---------------------------------------------------------------------------
+# WorldGuard is used automatically when present and supported. These settings
+# are the always-available fallback that works with no other plugins installed.
+protections:
+  # Honour each world's live world border: refuse builds that cross it.
+  respectWorldBorder: true
+  # Built-in protected boxes, always enforced. Format:
+  #   "world:minX,minY,minZ:maxX,maxY,maxZ"   (corners in any order)
+  # Example:
+  #   - "world:0,60,0:100,80,100"
+  denyRegions: []
+  # Case-insensitive WorldGuard region ids that are never buildable even if
+  # their flags would allow it. Empty = rely on WorldGuard's own BUILD flag.
+  denyWorldGuardRegions: []
+
+# ---------------------------------------------------------------------------
+# Permissions mapping (panel permission -> in-game permission node)
+# ---------------------------------------------------------------------------
+# The gateway/panel maps its own permission strings onto these nodes. See
+# docs/panel-notes.md for the panel-side catalogue.
+permissions:
+  view: "victusbuilder.view"
+  build: "victusbuilder.build"
+  edit: "victusbuilder.edit"
+  undo: "victusbuilder.undo"
+  admin: "victusbuilder.admin"
+
+# ---------------------------------------------------------------------------
+# Presentation
+# ---------------------------------------------------------------------------
+ui:
+  # Boss bar progress during a job.
+  bossBar: true
+  # Clickable chat confirmations ([Build] [Cancel] [Preview]).
+  clickableChat: true
+  # Particle outline of the pending build during preview.
+  ghostPreview: true
+  # Build wand item (right-click to set corners).
+  wandMaterial: "minecraft:golden_hoe"
+  # .schem import/export folder, relative to the plugin data directory.
+  schematicsFolder: "schematics"
+  # Language file under the plugin data directory.
+  languageFile: "lang/en_us.yml"
+
+# ---------------------------------------------------------------------------
+# Diagnostics
+# ---------------------------------------------------------------------------
+logging:
+  # Log job lifecycle at INFO. Set DEBUG to include model request/response sizes.
+  level: "INFO"
+  # Never log prompts or completions at INFO (may contain player text). true = verbose.
+  logModelPayloads: false
+  # Directory (plugin data dir) for per-job journals used for resume + audit.
+  journalFolder: "journals"

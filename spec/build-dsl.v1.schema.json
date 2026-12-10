@@ -1,0 +1,531 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://victuscloud.com/schemas/victus-build-dsl/1.0/build-dsl.schema.json",
+  "title": "Victus Build DSL",
+  "description": "Versioned, relative-coordinate description of a Minecraft build. Produced by the AI pipeline and generators, validated by the plugin, compiled to an optimized op list, then placed. Coordinates are relative to `anchor`; `rotation`/`mirror` are applied at compile time. Block references are either a palette key (bare name) or a fully-qualified block id (contains ':'). No block is ever addressed by numeric id.",
+  "type": "object",
+  "required": ["dsl", "version", "anchor"],
+  "additionalProperties": false,
+  "properties": {
+    "dsl": { "const": "victus-build-dsl" },
+    "version": { "enum": ["1.0"] },
+    "meta": { "$ref": "#/$defs/meta" },
+    "world": { "type": "string", "description": "Target world name; empty = the server default world." },
+    "anchor": { "$ref": "#/$defs/vec3", "description": "Absolute world position that all relative coordinates are offset from." },
+    "rotation": { "enum": [0, 90, 180, 270], "default": 0, "description": "Y-axis rotation applied to the whole plan, clockwise, around the anchor." },
+    "mirror": { "enum": ["none", "x", "z"], "default": "none" },
+    "bounds": { "$ref": "#/$defs/bounds", "description": "Inclusive relative bounding box. Optional; recomputed by the compiler and cross-checked." },
+    "palette": { "$ref": "#/$defs/palette" },
+    "styleBible": { "$ref": "#/$defs/styleBible", "description": "Shared style contract passed to every section call so pieces align." },
+    "sections": { "type": "array", "items": { "$ref": "#/$defs/section" } },
+    "ops": { "type": "array", "items": { "$ref": "#/$defs/op" }, "description": "Inline ops for small builds/edits. Either `ops` or `sections` is present." },
+    "passes": { "$ref": "#/$defs/passes" },
+    "options": { "$ref": "#/$defs/options" }
+  },
+  "anyOf": [
+    { "required": ["ops"] },
+    { "required": ["sections"] },
+    { "description": "explain/validate-only plans may carry neither." }
+  ],
+  "$defs": {
+    "vec3": {
+      "type": "object",
+      "required": ["x", "y", "z"],
+      "additionalProperties": false,
+      "properties": {
+        "x": { "type": "integer" },
+        "y": { "type": "integer" },
+        "z": { "type": "integer" }
+      }
+    },
+    "bounds": {
+      "type": "object",
+      "required": ["min", "max"],
+      "additionalProperties": false,
+      "properties": {
+        "min": { "$ref": "#/$defs/vec3" },
+        "max": { "$ref": "#/$defs/vec3" }
+      }
+    },
+    "meta": {
+      "type": "object",
+      "required": ["name"],
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": "string" },
+        "description": { "type": "string" },
+        "style": { "type": "string", "description": "e.g. gothic, medieval, modern, japanese." },
+        "author": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "intent": { "$ref": "#/$defs/intent" },
+        "promptHash": { "type": "string", "description": "Hash of the originating user prompt (audit only)." }
+      }
+    },
+    "intent": {
+      "enum": ["new", "modify", "replace", "delete", "decorate", "terraform", "repair", "explain", "expand"]
+    },
+    "blockRef": {
+      "type": "object",
+      "required": ["block"],
+      "additionalProperties": false,
+      "properties": {
+        "block": {
+          "type": "string",
+          "description": "Palette key (no ':') or fully-qualified block id (contains ':'), e.g. 'wall' or 'minecraft:oak_stairs'."
+        },
+        "state": {
+          "type": "object",
+          "description": "Block state properties (facing, half, shape, waterlogged, ...). Values are strings or booleans.",
+          "additionalProperties": { "type": ["string", "boolean"] }
+        }
+      }
+    },
+    "fillSource": {
+      "description": "Either a single block, or a gradient/weighted palette reference.",
+      "oneOf": [
+        { "$ref": "#/$defs/blockRef" },
+        { "$ref": "#/$defs/blockSelector" }
+      ]
+    },
+    "blockSelector": {
+      "type": "object",
+      "required": ["from"],
+      "additionalProperties": false,
+      "properties": {
+        "from": { "type": "string", "description": "Palette group name whose entries are blended." },
+        "mode": { "enum": ["vertical", "horizontal", "radial", "noise", "weighted"], "default": "weighted" },
+        "seed": { "type": "integer" },
+        "scale": { "type": "number", "description": "Noise scale for `noise` mode." }
+      }
+    },
+    "paletteEntry": {
+      "type": "object",
+      "required": ["id", "block"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string", "description": "Key used in blockRef.block, e.g. 'wall', 'roof_dark'." },
+        "block": { "type": "string" },
+        "state": { "type": "object", "additionalProperties": { "type": ["string", "boolean"] } },
+        "weight": { "type": "number", "minimum": 0 },
+        "group": { "type": "string", "description": "Shared group name for gradients/weighted fills." },
+        "tags": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "palette": {
+      "type": "object",
+      "required": ["entries"],
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": "string" },
+        "entries": { "type": "array", "items": { "$ref": "#/$defs/paletteEntry" }, "minItems": 1 },
+        "alternatives": {
+          "type": "object",
+          "description": "Fallback block ids per palette key when a server forbids the primary block.",
+          "additionalProperties": { "type": "array", "items": { "type": "string" } }
+        }
+      }
+    },
+    "styleBible": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "style": { "type": "string" },
+        "unit": { "type": "integer", "description": "Grid modulus the whole build snaps to (e.g. wall thickness / column spacing)." },
+        "wallHeight": { "type": "integer" },
+        "floorHeight": { "type": "integer" },
+        "roofPitch": { "type": "number" },
+        "modules": { "type": "object", "additionalProperties": { "type": "integer" } },
+        "notes": { "type": "array", "items": { "type": "string" } },
+        "keyCoordinates": { "type": "object", "additionalProperties": { "$ref": "#/$defs/vec3" } }
+      }
+    },
+    "section": {
+      "type": "object",
+      "required": ["id", "kind"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string" },
+        "kind": { "$ref": "#/$defs/sectionKind" },
+        "generator": { "type": "string", "description": "Name of a registered procedural generator (see generators/)." },
+        "params": { "type": "object", "additionalProperties": true, "description": "Generator parameters; validated against the generator's param spec." },
+        "ops": { "type": "array", "items": { "$ref": "#/$defs/op" } },
+        "dependsOn": { "type": "array", "items": { "type": "string" } },
+        "priority": { "type": "integer", "default": 0 },
+        "bounds": { "$ref": "#/$defs/bounds" }
+      }
+    },
+    "sectionKind": {
+      "enum": ["foundation", "walls", "roof", "tower", "interior", "details", "lighting", "landscaping", "terrain", "decoration", "other"]
+    },
+    "passes": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "lighting": { "type": "boolean", "default": true },
+        "interior": { "type": "boolean", "default": false },
+        "terrainBlend": { "type": "boolean", "default": false },
+        "weathering": { "type": "boolean", "default": false }
+      }
+    },
+    "options": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "maxBlocks": { "type": "integer", "minimum": 1 },
+        "immediateLighting": { "type": "boolean", "default": false },
+        "preview": { "enum": ["ghost", "none", "auto"], "default": "ghost" },
+        "autoConfirm": { "type": "boolean", "default": false },
+        "replacePolicy": { "enum": ["replace-all", "keep-natural", "air-only", "above-surface"], "default": "keep-natural" },
+        "seed": { "type": "integer" }
+      }
+    },
+
+    "selector": {
+      "description": "Filter for replace/erase/decorate ops. All present clauses must match (AND).",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "blocks": { "type": "array", "items": { "type": "string" } },
+        "tag": { "type": "string", "description": "Block tag, e.g. minecraft:logs." },
+        "region": { "$ref": "#/$defs/bounds" },
+        "facing": { "type": "string" },
+        "half": { "enum": ["top", "bottom"] },
+        "heightRange": { "$ref": "#/$defs/intRange" },
+        "outerLayer": { "type": "boolean", "description": "Only the outermost solid layer of a structure." },
+        "interior": { "type": "boolean", "description": "Only blocks fully enclosed by others." },
+        "paletteKey": { "type": "string" },
+        "matchState": { "type": "object", "additionalProperties": { "type": ["string", "boolean"] } }
+      }
+    },
+    "intRange": {
+      "type": "object",
+      "required": ["min", "max"],
+      "additionalProperties": false,
+      "properties": { "min": { "type": "integer" }, "max": { "type": "integer" } }
+    },
+    "roofSpec": {
+      "type": "object",
+      "required": ["type"],
+      "additionalProperties": false,
+      "properties": {
+        "type": { "enum": ["gable", "hip", "mansard", "dome", "flat", "shed", "gambrel"] },
+        "size": { "$ref": "#/$defs/vec3", "description": "Footprint (x,z) and height (y)." },
+        "overhang": { "type": "integer", "default": 1 },
+        "thickness": { "type": "integer", "default": 1 },
+        "ridgeAxis": { "enum": ["x", "z"], "default": "x" },
+        "pitch": { "type": "number" },
+        "trims": { "type": "boolean", "default": true }
+      }
+    },
+
+    "op": {
+      "description": "One DSL primitive. The 'op' tag selects the shape.",
+      "oneOf": [
+        { "$ref": "#/$defs/opSet" },
+        { "$ref": "#/$defs/opFill" },
+        { "$ref": "#/$defs/opHollowBox" },
+        { "$ref": "#/$defs/opWalls" },
+        { "$ref": "#/$defs/opLine" },
+        { "$ref": "#/$defs/opPolyline" },
+        { "$ref": "#/$defs/opCircle" },
+        { "$ref": "#/$defs/opRing" },
+        { "$ref": "#/$defs/opSphere" },
+        { "$ref": "#/$defs/opEllipsoid" },
+        { "$ref": "#/$defs/opCylinder" },
+        { "$ref": "#/$defs/opCone" },
+        { "$ref": "#/$defs/opPyramid" },
+        { "$ref": "#/$defs/opDome" },
+        { "$ref": "#/$defs/opTorus" },
+        { "$ref": "#/$defs/opArch" },
+        { "$ref": "#/$defs/opStairs" },
+        { "$ref": "#/$defs/opSpiralStairs" },
+        { "$ref": "#/$defs/opColumns" },
+        { "$ref": "#/$defs/opRoof" },
+        { "$ref": "#/$defs/opReplace" },
+        { "$ref": "#/$defs/opGradient" },
+        { "$ref": "#/$defs/opNoise" },
+        { "$ref": "#/$defs/opWeightedRandom" },
+        { "$ref": "#/$defs/opRepeat" },
+        { "$ref": "#/$defs/opMirror" },
+        { "$ref": "#/$defs/opRotate" },
+        { "$ref": "#/$defs/opStamp" },
+        { "$ref": "#/$defs/opSign" },
+        { "$ref": "#/$defs/opBanner" },
+        { "$ref": "#/$defs/opItemFrame" },
+        { "$ref": "#/$defs/opContainer" },
+        { "$ref": "#/$defs/opLight" },
+        { "$ref": "#/$defs/opTerraform" },
+        { "$ref": "#/$defs/opErase" },
+        { "$ref": "#/$defs/opGroup" }
+      ]
+    },
+
+    "opSet": {
+      "type": "object",
+      "required": ["op", "at", "block"],
+      "additionalProperties": false,
+      "properties": { "op": { "const": "set" }, "at": { "$ref": "#/$defs/vec3" }, "block": { "$ref": "#/$defs/fillSource" } }
+    },
+    "opFill": {
+      "type": "object",
+      "required": ["op", "region", "block"],
+      "additionalProperties": false,
+      "properties": {
+        "op": { "const": "fill" },
+        "region": { "$ref": "#/$defs/bounds" },
+        "block": { "$ref": "#/$defs/fillSource" },
+        "replace": { "$ref": "#/$defs/selector" }
+      }
+    },
+    "opHollowBox": {
+      "type": "object",
+      "required": ["op", "region", "block"],
+      "additionalProperties": false,
+      "properties": {
+        "op": { "const": "hollow_box" },
+        "region": { "$ref": "#/$defs/bounds" },
+        "block": { "$ref": "#/$defs/fillSource" },
+        "floor": { "type": "boolean", "default": true },
+        "ceiling": { "type": "boolean", "default": false },
+        "thickness": { "type": "integer", "default": 1 }
+      }
+    },
+    "opWalls": {
+      "type": "object",
+      "required": ["op", "region", "block"],
+      "additionalProperties": false,
+      "properties": {
+        "op": { "const": "walls" },
+        "region": { "$ref": "#/$defs/bounds" },
+        "block": { "$ref": "#/$defs/fillSource" },
+        "sides": { "type": "array", "items": { "enum": ["north", "south", "east", "west"] } },
+        "thickness": { "type": "integer", "default": 1 },
+        "height": { "type": "integer" }
+      }
+    },
+    "opLine": {
+      "type": "object",
+      "required": ["op", "from", "to", "block"],
+      "additionalProperties": false,
+      "properties": { "op": { "const": "line" }, "from": { "$ref": "#/$defs/vec3" }, "to": { "$ref": "#/$defs/vec3" }, "block": { "$ref": "#/$defs/fillSource" } }
+    },
+    "opPolyline": {
+      "type": "object",
+      "required": ["op", "points", "block"],
+      "additionalProperties": false,
+      "properties": {
+        "op": { "const": "polyline" },
+        "points": { "type": "array", "items": { "$ref": "#/$defs/vec3" } },
+        "closed": { "type": "boolean", "default": false },
+        "block": { "$ref": "#/$defs/fillSource" }
+      }
+    },
+    "opCircle": {
+      "type": "object",
+      "required": ["op", "center", "radius", "block"],
+      "additionalProperties": false,
+      "properties": { "op": { "const": "circle" }, "center": { "$ref": "#/$defs/vec3" }, "radius": { "type": "integer" }, "axis": { "enum": ["x", "y", "z"], "default": "y" }, "block": { "$ref": "#/$defs/fillSource" } }
+    },
+    "opRing": {
+      "type": "object",
+      "required": ["op", "center", "radius", "block"],
+      "additionalProperties": false,
+      "properties": { "op": { "const": "ring" }, "center": { "$ref": "#/$defs/vec3" }, "radius": { "type": "integer" }, "thickness": { "type": "integer", "default": 1 }, "axis": { "enum": ["x", "y", "z"], "default": "y" }, "block": { "$ref": "#/$defs/fillSource" } }
+    },
+    "opSphere": {
+      "type": "object",
+      "required": ["op", "center", "radius", "block"],
+      "additionalProperties": false,
+      "properties": { "op": { "const": "sphere" }, "center": { "$ref": "#/$defs/vec3" }, "radius": { "type": "integer" }, "hollow": { "type": "boolean", "default": false }, "block": { "$ref": "#/$defs/fillSource" } }
+    },
+    "opEllipsoid": {
+      "type": "object",
+      "required": ["op", "center", "radii", "block"],
+      "additionalProperties": false,
+      "properties": { "op": { "const": "ellipsoid" }, "center": { "$ref": "#/$defs/vec3" }, "radii": { "$ref": "#/$defs/vec3" }, "hollow": { "type": "boolean", "default": false }, "block": { "$ref": "#/$defs/fillSource" } }
+    },
+    "opCylinder": {
+      "type": "object",
+      "required": ["op", "center", "radius", "height", "block"],
+      "additionalProperties": false,
+      "properties": { "op": { "const": "cylinder" }, "center": { "$ref": "#/$defs/vec3" }, "radius": { "type": "integer" }, "height": { "type": "integer" }, "hollow": { "type": "boolean", "default": false }, "axis": { "enum": ["x", "y", "z"], "default": "y" }, "block": { "$ref": "#/$defs/fillSource" } }
+    },
+    "opCone": {
+      "type": "object",
+      "required": ["op", "center", "radius", "height", "block"],
+      "additionalProperties": false,
+      "properties": { "op": { "const": "cone" }, "center": { "$ref": "#/$defs/vec3" }, "radius": { "type": "integer" }, "height": { "type": "integer" }, "block": { "$ref": "#/$defs/fillSource" } }
+    },
+    "opPyramid": {
+      "type": "object",
+      "required": ["op", "region", "block"],
+      "additionalProperties": false,
+      "properties": { "op": { "const": "pyramid" }, "region": { "$ref": "#/$defs/bounds" }, "hollow": { "type": "boolean", "default": false }, "block": { "$ref": "#/$defs/fillSource" } }
+    },
+    "opDome": {
+      "type": "object",
+      "required": ["op", "center", "radius", "block"],
+      "additionalProperties": false,
+      "properties": { "op": { "const": "dome" }, "center": { "$ref": "#/$defs/vec3" }, "radius": { "type": "integer" }, "height": { "type": "integer" }, "hollow": { "type": "boolean", "default": false }, "block": { "$ref": "#/$defs/fillSource" } }
+    },
+    "opTorus": {
+      "type": "object",
+      "required": ["op", "center", "major", "minor", "block"],
+      "additionalProperties": false,
+      "properties": { "op": { "const": "torus" }, "center": { "$ref": "#/$defs/vec3" }, "major": { "type": "integer" }, "minor": { "type": "integer" }, "axis": { "enum": ["x", "y", "z"], "default": "y" }, "block": { "$ref": "#/$defs/fillSource" } }
+    },
+    "opArch": {
+      "type": "object",
+      "required": ["op", "center", "radius", "block"],
+      "additionalProperties": false,
+      "properties": { "op": { "const": "arch" }, "center": { "$ref": "#/$defs/vec3" }, "radius": { "type": "integer" }, "width": { "type": "integer", "default": 1 }, "depth": { "type": "integer", "default": 2 }, "axis": { "enum": ["x", "z"], "default": "x" }, "block": { "$ref": "#/$defs/fillSource" } }
+    },
+    "opStairs": {
+      "type": "object",
+      "required": ["op", "from", "to", "block"],
+      "additionalProperties": false,
+      "properties": {
+        "op": { "const": "stairs" },
+        "from": { "$ref": "#/$defs/vec3" },
+        "to": { "$ref": "#/$defs/vec3" },
+        "block": { "$ref": "#/$defs/fillSource" },
+        "stepBlock": { "$ref": "#/$defs/blockRef", "description": "Solid step block, e.g. a stair block." }
+      }
+    },
+    "opSpiralStairs": {
+      "type": "object",
+      "required": ["op", "center", "radius", "height", "block"],
+      "additionalProperties": false,
+      "properties": { "op": { "const": "spiral_stairs" }, "center": { "$ref": "#/$defs/vec3" }, "radius": { "type": "integer" }, "height": { "type": "integer" }, "block": { "$ref": "#/$defs/fillSource" }, "stepBlock": { "$ref": "#/$defs/blockRef" } }
+    },
+    "opColumns": {
+      "type": "object",
+      "required": ["op", "positions", "height", "block"],
+      "additionalProperties": false,
+      "properties": {
+        "op": { "const": "columns" },
+        "positions": { "type": "array", "items": { "$ref": "#/$defs/vec3" } },
+        "height": { "type": "integer" },
+        "thickness": { "type": "integer", "default": 1 },
+        "block": { "$ref": "#/$defs/fillSource" },
+        "capital": { "$ref": "#/$defs/blockRef" },
+        "base": { "$ref": "#/$defs/blockRef" }
+      }
+    },
+    "opRoof": {
+      "type": "object",
+      "required": ["op", "roof", "region"],
+      "additionalProperties": false,
+      "properties": { "op": { "const": "roof" }, "roof": { "$ref": "#/$defs/roofSpec" }, "region": { "$ref": "#/$defs/bounds" }, "block": { "$ref": "#/$defs/fillSource" }, "trim": { "$ref": "#/$defs/blockRef" } }
+    },
+    "opReplace": {
+      "type": "object",
+      "required": ["op", "selector", "with"],
+      "additionalProperties": false,
+      "properties": { "op": { "const": "replace" }, "selector": { "$ref": "#/$defs/selector" }, "with": { "$ref": "#/$defs/fillSource" }, "region": { "$ref": "#/$defs/bounds" } }
+    },
+    "opGradient": {
+      "type": "object",
+      "required": ["op", "region", "keys"],
+      "additionalProperties": false,
+      "properties": { "op": { "const": "gradient" }, "region": { "$ref": "#/$defs/bounds" }, "keys": { "type": "array", "items": { "type": "string" } }, "axis": { "enum": ["x", "y", "z"], "default": "y" }, "replace": { "$ref": "#/$defs/selector" } }
+    },
+    "opNoise": {
+      "type": "object",
+      "required": ["op", "region", "keys"],
+      "additionalProperties": false,
+      "properties": { "op": { "const": "noise" }, "region": { "$ref": "#/$defs/bounds" }, "keys": { "type": "array", "items": { "type": "string" } }, "scale": { "type": "number", "default": 0.1 }, "seed": { "type": "integer" }, "replace": { "$ref": "#/$defs/selector" } }
+    },
+    "opWeightedRandom": {
+      "type": "object",
+      "required": ["op", "region", "entries"],
+      "additionalProperties": false,
+      "properties": {
+        "op": { "const": "weighted_random" },
+        "region": { "$ref": "#/$defs/bounds" },
+        "entries": { "type": "array", "items": { "$ref": "#/$defs/paletteEntry" } },
+        "seed": { "type": "integer" },
+        "replace": { "$ref": "#/$defs/selector" }
+      }
+    },
+    "opRepeat": {
+      "type": "object",
+      "required": ["op", "ops", "count", "step"],
+      "additionalProperties": false,
+      "properties": { "op": { "const": "repeat" }, "ops": { "type": "array", "items": { "$ref": "#/$defs/op" } }, "count": { "type": "integer" }, "step": { "$ref": "#/$defs/vec3" } }
+    },
+    "opMirror": {
+      "type": "object",
+      "required": ["op", "ops", "axis"],
+      "additionalProperties": false,
+      "properties": { "op": { "const": "mirror" }, "ops": { "type": "array", "items": { "$ref": "#/$defs/op" } }, "axis": { "enum": ["x", "z"] }, "origin": { "$ref": "#/$defs/vec3" }, "copy": { "type": "boolean", "default": true } }
+    },
+    "opRotate": {
+      "type": "object",
+      "required": ["op", "ops", "degrees"],
+      "additionalProperties": false,
+      "properties": { "op": { "const": "rotate" }, "ops": { "type": "array", "items": { "$ref": "#/$defs/op" } }, "degrees": { "enum": [90, 180, 270] }, "origin": { "$ref": "#/$defs/vec3" } }
+    },
+    "opStamp": {
+      "type": "object",
+      "required": ["op", "name", "at"],
+      "additionalProperties": false,
+      "properties": {
+        "op": { "const": "stamp" },
+        "name": { "type": "string", "description": "Named reusable sub-structure from the build library." },
+        "at": { "$ref": "#/$defs/vec3" },
+        "rotation": { "enum": [0, 90, 180, 270], "default": 0 },
+        "mirror": { "enum": ["none", "x", "z"], "default": "none" },
+        "params": { "type": "object", "additionalProperties": true }
+      }
+    },
+    "opSign": {
+      "type": "object",
+      "required": ["op", "at", "lines"],
+      "additionalProperties": false,
+      "properties": { "op": { "const": "sign" }, "at": { "$ref": "#/$defs/vec3" }, "facing": { "type": "string" }, "block": { "$ref": "#/$defs/blockRef" }, "lines": { "type": "array", "items": { "type": "string" }, "maxItems": 4 }, "type": { "enum": ["standing", "wall"], "default": "wall" } }
+    },
+    "opBanner": {
+      "type": "object",
+      "required": ["op", "at"],
+      "additionalProperties": false,
+      "properties": { "op": { "const": "banner" }, "at": { "$ref": "#/$defs/vec3" }, "color": { "type": "string" }, "patterns": { "type": "array", "items": { "type": "object", "additionalProperties": true } }, "facing": { "type": "string" } }
+    },
+    "opItemFrame": {
+      "type": "object",
+      "required": ["op", "at"],
+      "additionalProperties": false,
+      "properties": { "op": { "const": "item_frame" }, "at": { "$ref": "#/$defs/vec3" }, "facing": { "type": "string" }, "glowing": { "type": "boolean", "default": false }, "item": { "type": "string" } }
+    },
+    "opContainer": {
+      "type": "object",
+      "required": ["op", "at"],
+      "additionalProperties": false,
+      "properties": { "op": { "const": "container" }, "at": { "$ref": "#/$defs/vec3" }, "kind": { "type": "string", "description": "chest, barrel, shulker_box, ..." }, "facing": { "type": "string" }, "loot": { "type": "string", "description": "Loot table id. Contents are never model-supplied item stacks." } }
+    },
+    "opLight": {
+      "type": "object",
+      "required": ["op", "region"],
+      "additionalProperties": false,
+      "properties": { "op": { "const": "light" }, "region": { "$ref": "#/$defs/bounds" }, "spacing": { "type": "integer", "default": 8 }, "block": { "$ref": "#/$defs/blockRef" }, "skyLightOnly": { "type": "boolean", "default": false } }
+    },
+    "opTerraform": {
+      "type": "object",
+      "required": ["op", "region"],
+      "additionalProperties": false,
+      "properties": { "op": { "const": "terraform" }, "region": { "$ref": "#/$defs/bounds" }, "mode": { "enum": ["flatten", "smooth", "blend", "carve", "raise", "lower"], "default": "blend" }, "target": { "type": "integer" }, "layers": { "type": "array", "items": { "$ref": "#/$defs/blockRef" } } }
+    },
+    "opErase": {
+      "type": "object",
+      "required": ["op"],
+      "additionalProperties": false,
+      "properties": { "op": { "const": "erase" }, "region": { "$ref": "#/$defs/bounds" }, "selector": { "$ref": "#/$defs/selector" }, "to": { "type": "string", "default": "minecraft:air" } }
+    },
+    "opGroup": {
+      "type": "object",
+      "required": ["op", "ops"],
+      "additionalProperties": false,
+      "properties": { "op": { "const": "group" }, "name": { "type": "string" }, "ops": { "type": "array", "items": { "$ref": "#/$defs/op" } } }
+    }
+  }
+}

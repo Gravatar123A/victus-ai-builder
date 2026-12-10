@@ -1,0 +1,612 @@
+openapi: 3.1.0
+info:
+  title: Victus AI Gateway API
+  version: 0.1.0
+  summary: The only service that talks to DeepSeek. Auth, AI build pipeline, quotas and live relay.
+  description: |
+    The Victus AI Gateway is driven from the Victus Panel (REST + WebSocket) and by game servers
+    (WebSocket, outbound). Panel routes are authenticated with a panel-signed HS256 JWT
+    (`Authorization: Bearer <jwt>`). Server sockets authenticate with a per-server token issued by
+    the panel. No route ever returns the DeepSeek key.
+
+    ## WebSocket endpoints
+    - `GET /ws/server` — game servers dial out and stay connected. Auth: `Authorization: Bearer
+      <per-server-token>` (or `?token=`). Messages use the v1 envelope documented in
+      `docs/plugin-gateway-protocol.md` (`hello`, `heartbeat`, `plan.apply`, `job.cancel`,
+      `stop_all`, `config.reload`, `ping`/`pong`, and the plugin→gateway `job.accepted`,
+      `job.progress`, `job.result`).
+    - `GET /ws/panel?serverId=<id>` — panel UI. Auth: `Authorization: Bearer <jwt>` (or `?token=`).
+      The client may send `{"type":"subscribe","serverId":...}` / `unsubscribe` / `ping`; the
+      gateway pushes `stage`, `job.progress`, `job.result`, `job.awaiting_approval`,
+      `job.cancelled` and `jobs.stopped` events for subscribed servers.
+servers:
+  - url: https://ai-builder.victus.example
+    description: Production (Caddy front)
+  - url: http://localhost:8080
+    description: Local development
+tags:
+  - name: health
+  - name: config
+  - name: servers
+  - name: jobs
+  - name: library
+  - name: usage
+
+components:
+  securitySchemes:
+    panelJwt:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: "HS256 JWT signed with `PANEL_JWT_SECRET`. Claims: `sub`, `username?`, `isRootAdmin?`, `permissions?` (subset of view, build, edit, undo, admin)."
+    serverToken:
+      type: http
+      scheme: bearer
+      description: Rotatable per-server token. Shown once at issue; only its SHA-256 hash is stored.
+
+  parameters:
+    ServerId:
+      name: id
+      in: path
+      required: true
+      schema: { type: string }
+      description: Victus panel server UUID.
+    JobId:
+      name: jobId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    EntryId:
+      name: entryId
+      in: path
+      required: true
+      schema: { type: string }
+
+  schemas:
+    Vec3:
+      type: object
+      required: [x, y, z]
+      properties: { x: { type: integer }, y: { type: integer }, z: { type: integer } }
+      additionalProperties: false
+    Bounds:
+      type: object
+      required: [min, max]
+      properties:
+        min: { $ref: '#/components/schemas/Vec3' }
+        max: { $ref: '#/components/schemas/Vec3' }
+      additionalProperties: false
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: { type: string, examples: [bad_request] }
+            message: { type: string }
+            details: {}
+    Server:
+      type: object
+      required: [id, name, disabled, hasByoKey, createdAt]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        ownerUserId: { type: [string, 'null'] }
+        disabled: { type: boolean }
+        hasByoKey: { type: boolean }
+        createdAt: { type: string, format: date-time }
+    JobSummary:
+      type: object
+      required: [id, serverId, status, createdAt, updatedAt]
+      properties:
+        id: { type: string, format: uuid }
+        serverId: { type: string }
+        userId: { type: [string, 'null'] }
+        username: { type: [string, 'null'] }
+        prompt: { type: string }
+        intent: { type: [string, 'null'] }
+        status:
+          type: string
+          enum: [queued, planning, awaiting_approval, building, validating, previewing, executing, verifying, done, failed, cancelled]
+        blockCount: { type: [integer, 'null'] }
+        iterations: { type: integer }
+        costUsd: { type: number }
+        error: { type: [string, 'null'] }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    Job:
+      allOf:
+        - $ref: '#/components/schemas/JobSummary'
+        - type: object
+          properties:
+            spec: { type: [object, 'null'] }
+            plan: { type: [object, 'null'], description: A Build DSL plan (spec/build-dsl.v1.schema.json). }
+            preview: { type: [object, 'null'] }
+            materials: { type: [object, 'null'] }
+            approvedBy: { type: [string, 'null'] }
+            approvedAt: { type: [string, 'null'] }
+            tokensIn: { type: integer }
+            tokensOut: { type: integer }
+            cacheHitTokens: { type: integer }
+    Usage:
+      type: object
+      properties:
+        tokensIn: { type: integer }
+        tokensOut: { type: integer }
+        cacheHitTokens: { type: integer }
+        costUsd: { type: number }
+        jobs: { type: integer }
+    LibraryEntry:
+      type: object
+      required: [id, name, plan]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        serverId: { type: [string, 'null'] }
+        ownerId: { type: [string, 'null'] }
+        style: { type: [string, 'null'] }
+        plan: { type: object, description: A Build DSL plan. }
+        blockCount: { type: integer }
+        tags: { type: array, items: { type: string } }
+        createdAt: { type: string, format: date-time }
+
+  responses:
+    NotFound:
+      description: Not found
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    Quota:
+      description: Rate/concurrency/token/cost limit exceeded
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+
+security:
+  - panelJwt: []
+
+paths:
+  /healthz:
+    get:
+      tags: [health]
+      security: []
+      summary: Liveness.
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string }
+                  uptimeSeconds: { type: integer }
+  /readyz:
+    get:
+      tags: [health]
+      security: []
+      summary: Readiness (checks Postgres + Redis).
+      responses:
+        '200': { description: Ready }
+        '503':
+          description: A dependency is down
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ready: { type: boolean }
+                  checks: { type: object, additionalProperties: { type: boolean } }
+                  connectedServers: { type: array, items: { type: string } }
+
+  /api/v1/gateway/config:
+    get:
+      tags: [config]
+      summary: Effective gateway defaults and limits (no secrets).
+      responses:
+        '200':
+          description: Config
+          content:
+            application/json:
+              schema: { type: object }
+
+  /api/v1/servers:
+    get:
+      tags: [servers]
+      summary: List servers visible to the caller (own servers, or all for root admins).
+      responses:
+        '200':
+          description: Servers
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  servers: { type: array, items: { $ref: '#/components/schemas/Server' } }
+    post:
+      tags: [servers]
+      summary: Register a server and mint its first token (admin).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id]
+              properties:
+                id: { type: string }
+                name: { type: string }
+                ownerUserId: { type: string }
+      responses:
+        '201':
+          description: Created; the token is returned exactly once.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  server: { $ref: '#/components/schemas/Server' }
+                  token:
+                    type: object
+                    properties: { token: { type: string }, label: { type: string } }
+
+  /api/v1/servers/{id}:
+    get:
+      tags: [servers]
+      parameters: [{ $ref: '#/components/parameters/ServerId' }]
+      summary: Get a server and whether its plugin is connected.
+      responses:
+        '200':
+          description: Server
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  server: { $ref: '#/components/schemas/Server' }
+                  connected: { type: boolean }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/v1/servers/{id}/disabled:
+    put:
+      tags: [servers]
+      parameters: [{ $ref: '#/components/parameters/ServerId' }]
+      summary: Enable/disable the builder for a server (admin).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [disabled]
+              properties: { disabled: { type: boolean } }
+      responses:
+        '200': { description: OK }
+
+  /api/v1/servers/{id}/tokens:
+    get:
+      tags: [servers]
+      parameters: [{ $ref: '#/components/parameters/ServerId' }]
+      summary: List token metadata for a server (admin; never returns the secret).
+      responses:
+        '200':
+          description: Tokens
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  tokens:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: { type: integer }
+                        label: { type: string }
+                        createdAt: { type: string, format: date-time }
+                        revokedAt: { type: [string, 'null'] }
+                        lastSeenAt: { type: [string, 'null'] }
+    post:
+      tags: [servers]
+      parameters: [{ $ref: '#/components/parameters/ServerId' }]
+      summary: Issue (and optionally rotate/revoke existing) a server token (admin).
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties: { label: { type: string }, revokeExisting: { type: boolean } }
+      responses:
+        '201':
+          description: New token (shown once).
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  token:
+                    type: object
+                    properties: { token: { type: string }, label: { type: string } }
+
+  /api/v1/servers/{id}/ai-key:
+    put:
+      tags: [servers]
+      parameters: [{ $ref: '#/components/parameters/ServerId' }]
+      summary: Set or clear a bring-your-own DeepSeek key (encrypted at rest; admin).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties: { apiKey: { type: [string, 'null'] } }
+      responses:
+        '200': { description: OK }
+
+  /api/v1/servers/{id}/config/reload:
+    post:
+      tags: [servers]
+      parameters: [{ $ref: '#/components/parameters/ServerId' }]
+      summary: Ask a connected plugin to re-read config.yml and re-derive its services (admin).
+      responses:
+        '200':
+          description: Delivery count (0 when the server is offline).
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [delivered]
+                properties:
+                  delivered: { type: integer, minimum: 0 }
+
+  /api/v1/servers/{id}/jobs:
+    post:
+      tags: [jobs]
+      parameters: [{ $ref: '#/components/parameters/ServerId' }]
+      summary: Submit a natural-language build request (needs `build`).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [prompt]
+              properties:
+                prompt: { type: string, minLength: 1, maxLength: 4000 }
+                world: { type: string }
+                anchor: { $ref: '#/components/schemas/Vec3' }
+      responses:
+        '202':
+          description: Accepted; follow via REST/WS.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  jobId: { type: string, format: uuid }
+                  accepted: { type: boolean }
+        '429': { $ref: '#/components/responses/Quota' }
+    get:
+      tags: [jobs]
+      parameters:
+        - { $ref: '#/components/parameters/ServerId' }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+      summary: List recent jobs for a server.
+      responses:
+        '200':
+          description: Jobs
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  jobs: { type: array, items: { $ref: '#/components/schemas/JobSummary' } }
+
+  /api/v1/jobs/{jobId}:
+    get:
+      tags: [jobs]
+      parameters: [{ $ref: '#/components/parameters/JobId' }]
+      summary: Get a job, including its spec, plan and preview once available.
+      responses:
+        '200':
+          description: Job
+          content:
+            application/json:
+              schema:
+                type: object
+                properties: { job: { $ref: '#/components/schemas/Job' } }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/v1/jobs/{jobId}/events:
+    get:
+      tags: [jobs]
+      parameters:
+        - { $ref: '#/components/parameters/JobId' }
+        - name: after
+          in: query
+          schema: { type: integer, default: 0 }
+          description: Return events with seq greater than this (for polling a stream).
+      summary: The persisted stage/event timeline for a job.
+      responses:
+        '200':
+          description: Events
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  events:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        seq: { type: integer }
+                        type: { type: string }
+                        stage: { type: [string, 'null'] }
+                        payload: {}
+                        createdAt: { type: string, format: date-time }
+
+  /api/v1/jobs/{jobId}/approve:
+    post:
+      tags: [jobs]
+      parameters: [{ $ref: '#/components/parameters/JobId' }]
+      summary: Approve a job that is awaiting admin approval (admin).
+      responses: { '200': { description: OK } }
+  /api/v1/jobs/{jobId}/reject:
+    post:
+      tags: [jobs]
+      parameters: [{ $ref: '#/components/parameters/JobId' }]
+      summary: Reject a job that is awaiting admin approval (admin).
+      responses: { '200': { description: OK } }
+  /api/v1/jobs/{jobId}/cancel:
+    post:
+      tags: [jobs]
+      parameters: [{ $ref: '#/components/parameters/JobId' }]
+      summary: Cancel a job (own job, or admin).
+      responses: { '200': { description: OK } }
+
+  /api/v1/servers/{id}/stop:
+    post:
+      tags: [jobs]
+      parameters: [{ $ref: '#/components/parameters/ServerId' }]
+      summary: Global "stop all jobs" for a server (admin).
+      responses: { '200': { description: OK } }
+
+  /api/v1/servers/{id}/library:
+    get:
+      tags: [library]
+      parameters: [{ $ref: '#/components/parameters/ServerId' }]
+      summary: List saved builds/gallery entries for a server.
+      responses:
+        '200':
+          description: Entries
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  entries: { type: array, items: { $ref: '#/components/schemas/LibraryEntry' } }
+    post:
+      tags: [library]
+      parameters: [{ $ref: '#/components/parameters/ServerId' }]
+      summary: Save a build (from a finished job, or a raw plan) (needs `build`).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - type: object
+                  required: [fromJobId, name]
+                  properties:
+                    fromJobId: { type: string, format: uuid }
+                    name: { type: string }
+                    tags: { type: array, items: { type: string } }
+                - type: object
+                  required: [name, plan]
+                  properties:
+                    name: { type: string }
+                    plan: { type: object }
+                    style: { type: string }
+                    tags: { type: array, items: { type: string } }
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties: { id: { type: string } }
+
+  /api/v1/library/{entryId}:
+    get:
+      tags: [library]
+      parameters: [{ $ref: '#/components/parameters/EntryId' }]
+      summary: Get a library entry.
+      responses:
+        '200':
+          description: Entry
+          content:
+            application/json:
+              schema:
+                type: object
+                properties: { entry: { $ref: '#/components/schemas/LibraryEntry' } }
+        '404': { $ref: '#/components/responses/NotFound' }
+    delete:
+      tags: [library]
+      parameters: [{ $ref: '#/components/parameters/EntryId' }]
+      summary: Delete a library entry (needs `build`).
+      responses: { '200': { description: OK } }
+
+  /api/v1/servers/{id}/usage:
+    get:
+      tags: [usage]
+      parameters:
+        - { $ref: '#/components/parameters/ServerId' }
+        - name: period
+          in: query
+          schema: { type: string, pattern: '^[0-9]{4}-[0-9]{2}$' }
+      summary: Server usage roll-up, live concurrency and the configured limits.
+      responses:
+        '200':
+          description: Usage
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  period: { type: string }
+                  server: { $ref: '#/components/schemas/Usage' }
+                  concurrency:
+                    type: object
+                    properties: { global: { type: integer }, server: { type: integer } }
+                  limits: { type: object }
+  /api/v1/users/{userId}/usage:
+    get:
+      tags: [usage]
+      parameters:
+        - name: userId
+          in: path
+          required: true
+          schema: { type: string }
+        - name: period
+          in: query
+          schema: { type: string }
+      summary: A user's usage roll-up.
+      responses:
+        '200':
+          description: Usage
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  period: { type: string }
+                  user: { $ref: '#/components/schemas/Usage' }
+                  limit: { type: integer }
+
+  /ws/server:
+    get:
+      tags: [jobs]
+      summary: Game-server WebSocket (plugin dials out).
+      description: |
+        Auth with the per-server bearer token. See `docs/plugin-gateway-protocol.md` for the v1
+        message contract. Not part of the OpenAPI HTTP surface; documented here for completeness.
+      security:
+        - serverToken: []
+      responses:
+        '101': { description: Switching protocols }
+  /ws/panel:
+    get:
+      tags: [jobs]
+      summary: Panel UI WebSocket (live stage timeline + previews).
+      description: Auth with the panel JWT. Send `subscribe`/`unsubscribe` frames per server.
+      security:
+        - panelJwt: []
+      responses:
+        '101': { description: Switching protocols }
+
+# (component responses are declared in the `components` block above)

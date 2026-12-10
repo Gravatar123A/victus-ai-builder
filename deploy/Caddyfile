@@ -1,0 +1,22 @@
+# Caddy fronts the gateway with automatic TLS and transparent WebSocket proxying.
+# Set AI_BUILDER_DOMAIN (and optionally CADDY_EMAIL) or edit the domain below.
+
+{
+	{$CADDY_EMAIL:admin@victus.example}
+}
+
+{$AI_BUILDER_DOMAIN:ai-builder.victus.example} {
+	encode zstd gzip
+
+	# REST API + health.
+	reverse_proxy /api/* gateway:8080
+	reverse_proxy /healthz gateway:8080
+	reverse_proxy /readyz gateway:8080
+
+	# Game-server (plugin) socket and panel (UI) socket. Caddy upgrades WebSockets automatically.
+	reverse_proxy /ws/server gateway:8080
+	reverse_proxy /ws/panel gateway:8080
+
+	# Everything else is not part of the public surface.
+	respond "Victus AI Gateway" 200
+}
