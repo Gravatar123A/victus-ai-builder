@@ -28,7 +28,10 @@ export class PanelSocket {
 
   private wsUrl(): string {
     const base = this.baseUrl || (typeof location !== 'undefined' ? location.origin : '');
-    const url = new URL('/ws/panel', base.startsWith('ws') ? base : httpToWs(base || 'http://localhost'));
+    // Preserve any path prefix on the gateway base URL (e.g. https://host/ai-builder) — a leading
+    // '/' in the second `new URL()` arg would otherwise resolve against the origin and drop it.
+    const wsBase = (base.startsWith('ws') ? base : httpToWs(base || 'http://localhost')).replace(/\/+$/, '');
+    const url = new URL(`${wsBase}/ws/panel`);
     if (this.token) url.searchParams.set('token', this.token);
     return url.toString();
   }
