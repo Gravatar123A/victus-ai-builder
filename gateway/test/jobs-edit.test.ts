@@ -135,7 +135,7 @@ describe('JobService (edit mode + scans)', () => {
     expect(sent.type).toBe('region.request');
     expect(sent.region).toEqual(REGION);
 
-    (service as unknown as { onRegionResult: (m: Record<string, unknown>) => void }).onRegionResult({
+    await service.onServerMessage('srv-1', { type: 'region.result',
       id: sent.id,
       ok: true,
       scan: scan(),
@@ -209,6 +209,7 @@ describe('JobService (edit mode + scans)', () => {
     const sentPlan = sent.plan as BuildPlan;
     expect(sentPlan.anchor).toEqual({ x: 10, y: 64, z: 20 });
     expect(sentPlan.ops).toHaveLength(1);
+    expect(sentPlan.bounds).toEqual({ min: { x: 0, y: 0, z: 0 }, max: { x: 2, y: 2, z: 2 } });
   });
 
   it('rejects undo for an unknown job', async () => {

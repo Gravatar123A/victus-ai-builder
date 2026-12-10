@@ -126,9 +126,8 @@ export class DeepSeekClient {
     if (params.topP !== undefined) {
       body.top_p = params.topP;
     }
-    if (params.maxTokens !== undefined) {
-      body.max_tokens = params.maxTokens;
-    }
+    // Compatible providers may reserve the model's entire output window when this is omitted.
+    body.max_tokens = params.maxTokens ?? 8192;
     if (params.thinking) {
       body.thinking = params.thinking;
     }
@@ -160,7 +159,7 @@ export class DeepSeekClient {
             attempt++;
             continue;
           }
-          throw upstream(`DeepSeek ${res.status}: ${text.slice(0, 500)}`, { status: res.status });
+          throw providerError(res.status, text);
         }
         return await res.json();
       } catch (err) {
@@ -209,7 +208,7 @@ export class DeepSeekClient {
             attempt++;
             continue;
           }
-          throw upstream(`DeepSeek ${res.status}: ${text.slice(0, 500)}`, { status: res.status });
+          throw providerError(res.status, text);
         }
         const result = await this.consumeStream(res.body, onEvent);
         onEvent({ type: 'done', result });
@@ -381,6 +380,13 @@ export class DeepSeekClient {
     }
     await this.sleep(ms);
   }
+}
+
+function providerError(status: number, text: string): Error {
+  if (status === 402) {
+    return upstream('The AI provider has insufficient credits or has reached its spending limit. Ask the server administrator to fund the configured provider account or update its credentials.', { status });
+  }
+  return upstream(`AI provider ${status}: ${text.slice(0, 500)}`, { status });
 }
 
 function readUsage(u: RawResponse['usage']): Usage {

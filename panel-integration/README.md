@@ -1,6 +1,6 @@
 # Victus Panel integration
 
-Drop-in patch set that mounts the Builder UI as a **server-page tab** in the real **Victus Panel**
+Drop-in patch set that embeds the Builder UI in **AI Developer → AI Builder** in the real **Victus Panel**
 (Laravel 11 + React 16, in `../victus-panel`), gates it behind the extension system and server
 permissions, and adds one-click plugin install/update.
 
@@ -13,7 +13,9 @@ Recon facts these patches rely on live in [`docs/panel-notes.md`](../docs/panel-
 
 | File here | Copy to | Purpose |
 |-----------|---------|---------|
-| `routes.snippet.ts` | `resources/scripts/routers/routes.ts` | adds the **AI Builder** server tab entry |
+| `routes.snippet.ts` | `resources/scripts/routers/routes.ts` | preserves the old URL as a hidden redirect into AI Developer |
+| `AiBuilderRedirect.tsx` | `resources/scripts/components/server/ai-builder/AiBuilderRedirect.tsx` | redirects old bookmarks to `?ai-dev=builder` |
+| `MinecraftBuilderEligibility.php` | `app/Services/Builder/MinecraftBuilderEligibility.php` | restricts eligibility to assigned Minecraft eggs/nests |
 | `AiBuilderContainer.tsx` | `resources/scripts/components/server/ai-builder/AiBuilderContainer.tsx` | React 16 container that loads + mounts the React 18 IIFE bundle |
 | `extensions-id.patch.md` | `resources/scripts/lib/extensions.ts` | registers `ai-builder` as a feature id (client union) |
 | `PanelExtensionService.patch.md` | `app/Services/Extensions/PanelExtensionService.php` | backend feature catalogue entry |
@@ -37,12 +39,18 @@ Recon facts these patches rely on live in [`docs/panel-notes.md`](../docs/panel-
 3. **Serve the bundle** — build `web/dist-iife/` (`npm run build:iife`) and host it at
    `VICTUS_BUILDER_UI_URL` (`style.css` + `victus-builder-ui.iife.js`).
 4. **Enable** — toggle the **AI Builder** feature per nest/egg/server at `/admin/extensions`, then
-   open **Server → AI Builder**.
+   open **AI Developer → AI Builder**. The panel rejects non-Minecraft eggs even when an admin
+   explicitly includes their server id in an extension override. Generic Java images do not qualify.
+
+The deployed panel's `AiDeveloperWorkspace.tsx` renders the embedded container only when
+`server.visibleFeatures` includes `ai-builder` and the user has file read permission. The legacy
+route has `name: undefined`, so it does not create another sidebar entry. The container renders the
+React 18 bundle in its own frame to keep Tailwind's reset and theme out of the React 16 panel.
 
 ## Auth shape (short version)
 
 The panel is the identity source. It mints a short-lived HS256 JWT (signed with
-`PANEL_JWT_SECRET`, shared with the gateway) carrying the **mapped** builder permissions. The SPA
+`PANEL_JWT_SECRET`, shared with the gateway) carrying `serverId` and the **mapped** builder permissions. The SPA
 sends that JWT to the gateway over REST and WS. The DeepSeek key never leaves the gateway. Full
 mapping: [`PermissionMapping.md`](./PermissionMapping.md).
 

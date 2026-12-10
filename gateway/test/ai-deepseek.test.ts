@@ -41,6 +41,28 @@ const baseParams: ChatParams = {
 };
 
 describe('DeepSeekClient.chat', () => {
+  it('reports insufficient provider funding without retrying or exposing the raw response', async () => {
+    let calls = 0;
+    const client = new DeepSeekClient({ apiKey: 'sk-test', baseUrl: 'https://provider.example',
+      sleepImpl: noSleep, fetchImpl: (async () => {
+        calls++;
+        return jsonResponse({ error: { message: 'billing account internal identifier' } }, 402);
+      }) as unknown as typeof fetch });
+    await expect(client.chat(baseParams)).rejects.toThrow(/insufficient credits/);
+    expect(calls).toBe(1);
+  });
+
+  it('preserves an explicitly bounded output request', async () => {
+    let maxTokens = 0;
+    const client = new DeepSeekClient({ apiKey: 'sk-test', baseUrl: 'https://provider.example',
+      fetchImpl: (async (_url: string, init: RequestInit) => {
+        maxTokens = JSON.parse(String(init.body)).max_tokens;
+        return jsonResponse({ id: 'c', model: 'test', choices: [{ index: 0, message: { role: 'assistant', content: '{}' }, finish_reason: 'stop' }] });
+      }) as unknown as typeof fetch });
+    await client.chat({ ...baseParams, maxTokens: 256 });
+    expect(maxTokens).toBe(256);
+  });
+
   it('parses a non-streaming completion with usage + reasoning tokens', async () => {
     let seenUrl = '';
     let seenAuth = '';
@@ -79,6 +101,7 @@ describe('DeepSeekClient.chat', () => {
     expect(seenUrl).toBe('https://api.deepseek.com/chat/completions');
     expect(seenAuth).toBe('Bearer sk-test');
     expect(JSON.parse(seenBody).stream).toBe(false);
+    expect(JSON.parse(seenBody).max_tokens).toBe(8192);
     expect(res.content).toBe('{"ok":true}');
     expect(res.usage.totalTokens).toBe(120);
     expect(res.usage.cacheHitTokens).toBe(80);

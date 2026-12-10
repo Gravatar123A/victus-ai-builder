@@ -98,4 +98,18 @@ class HistoryManagerTest {
         assertFalse(h.canRedo());
         assertEquals(0, h.estimatedBytes());
     }
+
+    @Test
+    void outOfOrderPanelRequestsLeaveBothStacksUntouched() {
+        HistoryManager h = new HistoryManager(null);
+        h.push(snap("older", System.currentTimeMillis(), 1));
+        h.push(snap("newer", System.currentTimeMillis(), 1));
+        assertTrue(h.undo("older").isEmpty());
+        assertEquals(2, h.undoDepth());
+        assertFalse(h.canRedo());
+        assertEquals("newer", h.undo("newer").orElseThrow().jobId());
+        assertTrue(h.redo("older").isEmpty());
+        assertEquals(1, h.redoDepth());
+        assertEquals("newer", h.redo("newer").orElseThrow().jobId());
+    }
 }

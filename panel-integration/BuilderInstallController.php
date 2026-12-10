@@ -1,7 +1,7 @@
 <?php
 
 /*
- * PANEL DROP-IN — app/Http/Controllers/Api/Client/Servers/BuilderInstallController.php
+ * Victus AI Builder — panel integration.
  *
  * One-click install/update of the VictusBuilder plugin. It does NOT download anything itself: it
  * returns a manifest, and the browser-side container performs the two writes through the existing
@@ -20,24 +20,31 @@ namespace Pterodactyl\Http\Controllers\Api\Client\Servers;
 
 use Pterodactyl\Models\Server;
 use Pterodactyl\Services\Builder\BuilderGatewayClient;
+use Pterodactyl\Services\Builder\MinecraftBuilderEligibility;
+use Pterodactyl\Services\Extensions\PanelExtensionService;
 use Pterodactyl\Http\Controllers\Api\Client\ClientApiController;
 use Pterodactyl\Http\Requests\Api\Client\Servers\GetServerRequest;
 
 class BuilderInstallController extends ClientApiController
 {
-    public function __construct(private BuilderGatewayClient $gateway)
-    {
-        parent::__construct();
-    }
-
     public function __invoke(GetServerRequest $request, Server $server): array
     {
+        abort_unless(MinecraftBuilderEligibility::supports($server)
+            && app(PanelExtensionService::class)->isVisible(PanelExtensionService::AI_BUILDER, $server),
+            403, 'AI Builder is only available for enabled Minecraft servers.');
+        abort_unless($request->user()->can('file.create', $server) && $request->user()->can('file.update', $server),
+            403, 'File create and update permissions are required to install the plugin.');
+        // Resolved from `config/victus.php` here rather than via constructor injection: the client
+        // takes scalar constructor args (base URL + secret), which the container cannot autowire
+        // without a binding. `fromConfig()` keeps the wiring inside this class.
+        $gateway = BuilderGatewayClient::fromConfig();
+
         // The gateway keys servers by the panel UUID; this must match what BuilderSessionController
         // hands the SPA and what the plugin writes into `server.id`.
         $serverId = $server->uuid;
 
-        $this->gateway->upsertServer($serverId, $server->name, (string) $server->owner_id);
-        $token = $this->gateway->rotateToken($serverId, 'panel-install');
+        $gateway->upsertServer($serverId, $server->name, (string) $server->owner_id);
+        $token = $gateway->rotateToken($serverId, 'panel-install');
 
         return [
             'artifact' => [

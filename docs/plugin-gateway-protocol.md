@@ -73,9 +73,15 @@ Undo/redo is applied by the plugin (per-owner history lives there); the gateway 
 
 | Direction | Type | Payload |
 |-----------|------|---------|
-| gateway → plugin | `history.undo` | `id` (request id), `player` (uuid) |
-| gateway → plugin | `history.redo` | `id` (request id), `player` (uuid) |
+| gateway → plugin | `history.undo` | `id` (request id), `jobId`, `player` (panel account id or Minecraft UUID), `world` |
+| gateway → plugin | `history.redo` | `id` (request id), `jobId`, `player` (panel account id or Minecraft UUID), `world` |
 | plugin → gateway | `history.result` | `id`, `action` (`undo`\|`redo`), `ok`, `blocks`, and `error` when `ok` is false |
+
+The REST request waits for the matching server's acknowledgement. A refused or timed-out action is
+an error, not a successful dispatch. Panel account ids map to stable namespaced UUIDs in the plugin,
+so each account has its own history without needing an online Minecraft player. Requests identify
+the exact job; out-of-order undo/redo is refused rather than changing a different job. History stacks
+remain in memory and are unavailable after plugin restart.
 
 ## Control
 

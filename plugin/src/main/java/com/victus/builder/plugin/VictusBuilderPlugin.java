@@ -7,6 +7,7 @@ import com.victus.builder.dsl.BuildPlan;
 import com.victus.builder.dsl.Palette;
 import com.victus.builder.dsl.Vec3;
 import com.victus.builder.exec.Pos;
+import com.victus.builder.exec.GatewayOwner;
 import com.victus.builder.generators.GeneratorRegistry;
 import com.victus.builder.json.BuildDslJson;
 import com.victus.builder.json.RegionScanJson;
@@ -173,6 +174,8 @@ public final class VictusBuilderPlugin extends JavaPlugin {
             msg.addProperty("id", job.id());
             msg.addProperty("blocks", job.totalBlocks());
             gateway.send(msg);
+        } else if (!accepted) {
+            rejectPlan(job.id(), "The game server refused the job: the kill switch is on or the queue is full.");
         }
     }
 
@@ -201,8 +204,17 @@ public final class VictusBuilderPlugin extends JavaPlugin {
     private void handleGatewayMessage(JsonObject message) {
         String type = message.has("type") ? message.get("type").getAsString() : "";
         switch (type) {
-            case "plan.apply" -> handlePlanApply(message);
-            case "edit.apply" -> handleEditApply(message);
+            case "plan.apply", "edit.apply" -> {
+                try {
+                    if (type.equals("plan.apply")) {
+                        handlePlanApply(message);
+                    } else {
+                        handleEditApply(message);
+                    }
+                } catch (RuntimeException e) {
+                    rejectPlan(opt(message, "id"), "Could not prepare build: " + e.getMessage());
+                }
+            }
             case "region.request" -> handleRegionRequest(message);
             case "job.cancel" -> {
                 String id = opt(message, "id");
@@ -225,7 +237,7 @@ public final class VictusBuilderPlugin extends JavaPlugin {
     private void handlePlanApply(JsonObject message) {
         String planJson = message.has("plan") ? message.get("plan").toString() : null;
         if (planJson == null) {
-            getLogger().warning("plan.apply without a plan payload");
+            rejectPlan(opt(message, "id"), "plan.apply without a plan payload");
             return;
         }
         applyPlan(planJson, message);
@@ -238,7 +250,7 @@ public final class VictusBuilderPlugin extends JavaPlugin {
      */
     private void handleEditApply(JsonObject message) {
         if (!message.has("ops") || !message.get("ops").isJsonArray() || message.getAsJsonArray("ops").isEmpty()) {
-            getLogger().warning("edit.apply without any ops");
+            rejectPlan(opt(message, "id"), "edit.apply without any ops");
             return;
         }
         JsonObject planJson = new JsonObject();
@@ -270,18 +282,18 @@ public final class VictusBuilderPlugin extends JavaPlugin {
         try {
             plan = BuildDslJson.parsePlan(planJson);
         } catch (RuntimeException e) {
-            getLogger().warning("rejected plan: " + e.getMessage());
+            rejectPlan(opt(message, "id"), "Rejected plan: " + e.getMessage());
             return;
         }
 
-        UUID owner = message.has("player") ? parseUuid(opt(message, "player")) : null;
+        UUID owner = GatewayOwner.resolve(opt(message, "player"));
         String ownerName = opt(message, "name");
         String jobId = opt(message, "id");
         String prompt = opt(message, "prompt");
 
         World world = resolveWorld(plan, owner);
         if (world == null) {
-            getLogger().warning("plan: could not resolve a target world");
+            rejectPlan(jobId, "Could not resolve the target world");
             return;
         }
 
@@ -290,7 +302,7 @@ public final class VictusBuilderPlugin extends JavaPlugin {
                 prompt == null ? "ai build" : prompt, jobId);
 
         if (result instanceof JobFactory.Result.Error error) {
-            getLogger().warning("plan rejected: " + error.message()
+            rejectPlan(jobId, "Plan rejected: " + error.message()
                     + (error.validation() != null ? " | " + error.validation().summary() : ""));
             return;
         }
@@ -298,13 +310,25 @@ public final class VictusBuilderPlugin extends JavaPlugin {
         if (ok.compiled() != null && protection != null) {
             String reason = protection.denyReason(world, ok.compiled().absoluteBounds());
             if (reason != null) {
-                getLogger().warning("plan refused by protection: " + reason);
+                rejectPlan(jobId, "Build refused by protection: " + reason);
                 notifyOwner(owner, Text.error("Build refused: " + reason + "."));
                 return;
             }
         }
         BuildJob job = ok.job();
         maybeConfirmOrSubmit(job, owner);
+    }
+
+    private void rejectPlan(String jobId, String error) {
+        getLogger().warning(error);
+        if (gateway != null && jobId != null) {
+            JsonObject result = new JsonObject();
+            result.addProperty("type", "job.result");
+            result.addProperty("id", jobId);
+            result.addProperty("status", "failed");
+            result.addProperty("error", error);
+            gateway.send(result);
+        }
     }
 
     /**
@@ -347,7 +371,7 @@ public final class VictusBuilderPlugin extends JavaPlugin {
     /** `history.undo` / `history.redo`: apply the player's top undo/redo snapshot and report back. */
     private void handleHistory(JsonObject message, boolean undo) {
         String requestId = opt(message, "id");
-        UUID playerId = parseUuid(opt(message, "player"));
+        UUID playerId = GatewayOwner.resolve(opt(message, "player"));
         JsonObject result = new JsonObject();
         result.addProperty("type", "history.result");
         if (requestId != null) {
@@ -358,18 +382,29 @@ public final class VictusBuilderPlugin extends JavaPlugin {
         }
         result.addProperty("action", undo ? "undo" : "redo");
 
-        Player player = playerId == null ? null : Bukkit.getPlayer(playerId);
-        if (player == null) {
+        String jobId = opt(message, "jobId");
+        String worldName = opt(message, "world");
+        World world = worldName == null ? null : Bukkit.getWorld(worldName);
+        if ((worldName == null || worldName.isBlank()) && !Bukkit.getWorlds().isEmpty()) {
+            world = Bukkit.getWorlds().get(0);
+        }
+        if (world == null || jobId == null) {
             result.addProperty("ok", false);
-            result.addProperty("error", "player is offline");
+            result.addProperty("error", "The job world is unavailable or the job id is missing");
             gateway.send(result);
             return;
         }
-        var snapshot = undo ? undoService.undo(playerId, player.getWorld()) : undoService.redo(playerId, player.getWorld());
-        result.addProperty("ok", snapshot != null);
-        result.addProperty("blocks", snapshot == null ? 0 : snapshot.entries().size());
-        if (snapshot == null) {
-            result.addProperty("error", "nothing to " + (undo ? "undo" : "redo"));
+        try {
+            var snapshot = undoService.applyJob(playerId, world, jobId, undo);
+            result.addProperty("ok", snapshot != null);
+            result.addProperty("blocks", snapshot == null ? 0 : snapshot.entries().size());
+            if (snapshot == null) {
+                result.addProperty("error", "This job is not the latest " + (undo ? "undoable" : "redoable")
+                        + " job for its owner, or its snapshot is no longer retained");
+            }
+        } catch (RuntimeException e) {
+            result.addProperty("ok", false);
+            result.addProperty("error", "History operation failed: " + e.getMessage());
         }
         gateway.send(result);
     }
@@ -483,10 +518,7 @@ public final class VictusBuilderPlugin extends JavaPlugin {
 
     private World resolveWorld(BuildPlan plan, UUID owner) {
         if (plan.world() != null && !plan.world().isBlank()) {
-            World w = Bukkit.getWorld(plan.world());
-            if (w != null) {
-                return w;
-            }
+            return Bukkit.getWorld(plan.world());
         }
         if (owner != null) {
             Player player = Bukkit.getPlayer(owner);

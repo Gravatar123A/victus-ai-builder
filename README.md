@@ -21,9 +21,11 @@ This is a monorepo for the three deliverables:
 
 ## Status
 
-**Milestone 6 complete — all six milestones are delivered.** This is a full implementation of the
-brief: plugin, gateway, panel UI and panel integration, with tests, prompts, an eval set, guides and
-deploy artifacts.
+All six milestone implementations are present. Live acceptance testing is still in progress:
+the plugin connects and region scans work, but the configured AI provider returned HTTP 402 for
+the first real build. See [`docs/LIVE-VERIFICATION.md`](docs/LIVE-VERIFICATION.md) for verified paths
+and remaining acceptance work. The panel now exposes the builder inside **AI Developer → AI Builder**
+only for enabled Minecraft eggs/nests.
 
 The **Builder UI** (`web/`, React 18 + Vite + Tailwind + Framer Motion + three.js) and the **panel
 integration** (`panel-integration/`, a drop-in patch set) ship in two forms from one codebase — a

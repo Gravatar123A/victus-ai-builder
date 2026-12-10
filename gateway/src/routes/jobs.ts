@@ -34,9 +34,13 @@ export async function registerJobRoutes(app: FastifyInstance, deps: JobRouteDeps
       throw badRequest('invalid job body', parsed.error.issues);
     }
     const user = req.panelUser!;
+    if (parsed.data.continueFrom) {
+      const parent = await getJob(parsed.data.continueFrom);
+      if (!parent || parent.serverId !== id) throw badRequest('continue target must belong to this server');
+    }
     // Self-heal registration: a panel user can submit before the tab's ensure call (or before the
     // plugin is installed), and `jobs` has a FK to `servers`.
-    await upsertServer({ id, ownerUserId: user.sub });
+    await upsertServer({ id });
     const result = await deps.jobService.submitBuild({
       serverId: id,
       userId: user.sub,

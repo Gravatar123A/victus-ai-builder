@@ -6,12 +6,13 @@ const secret = 'jwt-secret';
 describe('panel JWT', () => {
   it('round-trips claims', () => {
     const token = signPanelJwt(
-      { sub: 'user-1', username: 'ada', isRootAdmin: false, permissions: ['view', 'build'] },
+      { sub: 'user-1', serverId: 'srv-1', username: 'ada', isRootAdmin: false, permissions: ['view', 'build'] },
       secret,
       { ttlSeconds: 3600 },
     );
     const claims = verifyPanelJwt(token, secret);
     expect(claims.sub).toBe('user-1');
+    expect(claims.serverId).toBe('srv-1');
     expect(claims.username).toBe('ada');
     expect(claims.permissions).toEqual(['view', 'build']);
   });

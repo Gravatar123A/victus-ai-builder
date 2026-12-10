@@ -67,6 +67,16 @@ public final class UndoService {
         }).orElse(null);
     }
 
+    /** Panel history requests identify the exact job and work while its owner is offline. */
+    public UndoSnapshot applyJob(UUID owner, World world, String jobId, boolean undo) {
+        HistoryManager h = forOwner(owner);
+        var snapshot = undo ? h.undo(jobId) : h.redo(jobId);
+        return snapshot.map(snap -> {
+            apply(world, snap, undo);
+            return snap;
+        }).orElse(null);
+    }
+
     private void apply(World world, UndoSnapshot snap, boolean undo) {
         for (UndoSnapshot.Entry e : snap.entries()) {
             var pos = e.pos();

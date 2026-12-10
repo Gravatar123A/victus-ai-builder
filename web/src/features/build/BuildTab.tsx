@@ -1,7 +1,7 @@
 import { Hammer, Send, Sparkles, Wand2 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { useApp } from '../../state/app';
-import { useGatewayConfig, useJob, useJobs, useStageTimeline } from '../../api/hooks';
+import { ACTIVE_STATUSES, useGatewayConfig, useJob, useJobs, useStageTimeline } from '../../api/hooks';
 import type { Bounds } from '../../api/types';
 import { Button, Card, Field, Input, SectionTitle, Select, StatusPill, Textarea } from '../../components/ui';
 import { StageTimeline } from '../pipeline/StageTimeline';
@@ -149,7 +149,10 @@ export function BuildTab(): JSX.Element {
         <Card>
           <SectionTitle title="Pipeline" hint="Live stage events streamed from the gateway." right={activeJobId ? <span className="font-mono text-[11px] text-content-muted">{activeJobId.slice(0, 8)}</span> : undefined} />
           {activeJobId ? (
-            <StageTimeline stages={stages} progress={progress} active />
+            <>
+              <StageTimeline stages={stages} progress={progress} active={Boolean(job.data && ACTIVE_STATUSES.has(job.data.status))} />
+              {job.data?.error && <p role="alert" className="mt-3 rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-300">{job.data.error}</p>}
+            </>
           ) : (
             <div className="flex flex-col items-center gap-2 py-10 text-center text-content-muted">
               <Hammer className="h-6 w-6" />

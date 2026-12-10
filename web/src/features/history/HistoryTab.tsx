@@ -44,8 +44,8 @@ export function HistoryTab({ onOpenLibrary }: { onOpenLibrary(): void }): JSX.El
     if (!current) return;
     setBusy(action);
     try {
-      const res = action === 'undo' ? await api.undoJob(current.id) : await api.redoJob(current.id);
-      toast('success', action === 'undo' ? 'Undo dispatched' : 'Redo dispatched', res.delivered > 0 ? 'Applied by the connected server.' : 'The server is not connected.');
+      await (action === 'undo' ? api.undoJob(current.id) : api.redoJob(current.id));
+      toast('success', action === 'undo' ? 'Undo completed' : 'Redo completed', `The server confirmed the ${action}.`);
     } catch (err) {
       toast('error', `Could not ${action}`, errText(err));
     } finally {

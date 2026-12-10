@@ -68,6 +68,21 @@ public final class HistoryManager {
         return Optional.of(s);
     }
 
+    /** Refuse an out-of-order panel request rather than silently changing a different job. */
+    public Optional<UndoSnapshot> undo(String jobId) {
+        if (undo.peek() == null || !undo.peek().jobId().equals(jobId)) {
+            return Optional.empty();
+        }
+        return undo();
+    }
+
+    public Optional<UndoSnapshot> redo(String jobId) {
+        if (redo.peek() == null || !redo.peek().jobId().equals(jobId)) {
+            return Optional.empty();
+        }
+        return redo();
+    }
+
     public boolean canUndo() {
         return !undo.isEmpty();
     }

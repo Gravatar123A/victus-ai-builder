@@ -35,14 +35,29 @@ Notes:
   `ai` matches the existing `DEBUGGER` entry.
 - `minecraft_only: true` seeds `nest_ids` with the Minecraft nests (see `minecraftNestIds()` in
   `configuration()`), so a fresh install only offers the tab on Minecraft servers. Admins can widen
-  or narrow this per nest/egg/server at `/admin/extensions`.
+  or narrow this per nest/egg/server at `/admin/extensions`. AI Builder additionally requires the
+  strict eligibility check below; overrides cannot grant it to non-Minecraft eggs.
 - **`default_enabled => false` — explicit opt-in.** `PanelExtensionService::configuration()` computes
   `enabled` as `(bool) ($definition['default_enabled'] ?? true)`, so an entry with **no**
   `default_enabled` (like the installers) is actually **enabled by default**. To keep the AI Builder
   hidden until an admin turns it on, we set `default_enabled => false` explicitly. Admins enable and
   scope it per nest/egg/server at `/admin/extensions`.
 
-## Why no other backend change is needed
+## Enforce Minecraft eligibility
+
+Copy `MinecraftBuilderEligibility.php` and add this at the start of
+`configurationVisibleForServer()` (before checking configured nest/egg/server ids):
+
+```php
+if (($config['definition']['id'] ?? null) === self::AI_BUILDER
+    && !\Pterodactyl\Services\Builder\MinecraftBuilderEligibility::supports($server)) {
+    return false;
+}
+```
+
+The session and install controllers also enforce this gate before contacting the gateway.
+
+## Catalogue propagation
 
 `configuration()`, `publicConfiguration()`, `isVisible()` and `visibleFor()` all iterate
 `definitions()`, so the new id flows through to the admin UI and to

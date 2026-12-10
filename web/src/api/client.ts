@@ -163,7 +163,7 @@ export class GatewayClient implements Api {
   }
 
   issueServerToken(id: string, opts?: { label?: string; revokeExisting?: boolean }): Promise<{ token: string; label: string }> {
-    return this.request('POST', `/api/v1/servers/${id}/tokens`, opts ?? {});
+    return this.request<{ token: { token: string; label: string } }>('POST', `/api/v1/servers/${id}/tokens`, opts ?? {}).then((r) => r.token);
   }
 
   async setServerByoKey(id: string, apiKey: string | null): Promise<void> {

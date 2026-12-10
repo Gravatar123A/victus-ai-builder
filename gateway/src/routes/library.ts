@@ -47,7 +47,7 @@ export async function registerLibraryRoutes(app: FastifyInstance): Promise<void>
     const fromJob = CreateFromJob.safeParse(body);
     if (fromJob.success) {
       const job = await getJob(fromJob.data.fromJobId);
-      if (!job?.plan) {
+      if (!job?.plan || job.serverId !== id) {
         throw badRequest('that job has no composable plan yet');
       }
       const entryId = randomUUID();

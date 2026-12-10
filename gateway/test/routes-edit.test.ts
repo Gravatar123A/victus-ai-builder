@@ -9,6 +9,7 @@ import type { RegionScan } from '../src/dsl/scan.js';
 
 vi.mock('../src/store/repositories.js', () => ({
   recordAudit: vi.fn(async () => undefined),
+  getJob: vi.fn(async () => ({ serverId: 'srv-1' })),
 }));
 
 const JWT_SECRET = 'test-secret';
@@ -51,7 +52,7 @@ describe('Milestone 5 edit routes', () => {
   it('POST /servers/:id/scan scans a region for any panel user', async () => {
     const service = makeService();
     const app = await makeApp(service);
-    const token = app.jwt.sign({ sub: 'u_view', permissions: ['view'] });
+    const token = app.jwt.sign({ sub: 'u_view', serverId: 'srv-1', permissions: ['view'] });
     const res = await app.inject({
       method: 'POST',
       url: '/api/v1/servers/srv-1/scan',
@@ -67,7 +68,7 @@ describe('Milestone 5 edit routes', () => {
   it('POST /servers/:id/edit submits a targeted edit with the edit permission', async () => {
     const service = makeService();
     const app = await makeApp(service);
-    const token = app.jwt.sign({ sub: 'u_edit', permissions: ['edit'] });
+    const token = app.jwt.sign({ sub: 'u_edit', serverId: 'srv-1', permissions: ['edit'] });
     const res = await app.inject({
       method: 'POST',
       url: '/api/v1/servers/srv-1/edit',
@@ -83,7 +84,7 @@ describe('Milestone 5 edit routes', () => {
   it('POST /jobs/:id/undo and /redo require the undo permission', async () => {
     const service = makeService();
     const app = await makeApp(service);
-    const undoer = app.jwt.sign({ sub: 'u_undo', permissions: ['undo'] });
+    const undoer = app.jwt.sign({ sub: 'u_undo', serverId: 'srv-1', permissions: ['undo'] });
     const ok = await app.inject({
       method: 'POST',
       url: '/api/v1/jobs/job-1/undo',
@@ -92,7 +93,7 @@ describe('Milestone 5 edit routes', () => {
     expect(ok.statusCode).toBe(200);
     expect(ok.json()).toMatchObject({ ok: true, delivered: 1 });
 
-    const viewer = app.jwt.sign({ sub: 'u_view', permissions: ['view'] });
+    const viewer = app.jwt.sign({ sub: 'u_view', serverId: 'srv-1', permissions: ['view'] });
     const forbidden = await app.inject({
       method: 'POST',
       url: '/api/v1/jobs/job-1/redo',
@@ -108,7 +109,7 @@ describe('Milestone 5 edit routes', () => {
   it('rejects a malformed edit body', async () => {
     const service = makeService();
     const app = await makeApp(service);
-    const token = app.jwt.sign({ sub: 'u_edit', permissions: ['edit'] });
+    const token = app.jwt.sign({ sub: 'u_edit', serverId: 'srv-1', permissions: ['edit'] });
     const res = await app.inject({
       method: 'POST',
       url: '/api/v1/servers/srv-1/edit',

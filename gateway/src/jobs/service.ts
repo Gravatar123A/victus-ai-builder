@@ -11,7 +11,7 @@ import type { Orchestrator } from '../pipeline/orchestrator.js';
 import type { EmitFn, StageEvent } from '../pipeline/events.js';
 import { buildPlanPreview } from '../dsl/preview.js';
 import { estimateBlocks } from '../dsl/estimate.js';
-import { editContextFromScan, featureSummary, isRegionScan, relativeBounds, scanBounds, type RegionScan } from '../dsl/scan.js';
+import { editContextFromScan, featureSummary, isRegionScan, relativeBounds, type RegionScan } from '../dsl/scan.js';
 import { priorPlanContext } from '../dsl/context.js';
 import { hashPrompt } from '../dsl/compose.js';
 import type { Bounds, BuildOp, BuildPlan, Palette, Vec3 } from '../dsl/types.js';
@@ -60,7 +60,22 @@ interface PreparedJob extends JobSeed {
 }
 
 interface PendingScan {
+  serverId: string;
   resolve: (scan: RegionScan) => void;
+  reject: (err: Error) => void;
+  timer: NodeJS.Timeout;
+}
+
+interface HistoryResult {
+  delivered: number;
+  player: string;
+  blocks: number;
+}
+
+interface PendingHistory {
+  serverId: string;
+  player: string;
+  resolve: (result: HistoryResult) => void;
   reject: (err: Error) => void;
   timer: NodeJS.Timeout;
 }
@@ -97,6 +112,8 @@ export class JobService {
   private readonly fixParents = new Map<string, string>();
   /** In-flight `region.request` round-trips, keyed by request id. */
   private readonly pendingScans = new Map<string, PendingScan>();
+  private readonly pendingHistory = new Map<string, PendingHistory>();
+  private readonly running = new Map<string, { serverId: string; controller: AbortController; lease: ConcurrencyLease }>();
 
   constructor(private readonly deps: JobServiceDeps) {}
 
@@ -141,13 +158,19 @@ export class JobService {
     }
 
     const jobId = randomUUID();
-    await createJob({
-      id: jobId,
-      serverId: input.serverId,
-      userId: input.userId ?? null,
-      username: input.username ?? null,
-      prompt: input.prompt,
-    });
+    try {
+      await createJob({
+        id: jobId,
+        serverId: input.serverId,
+        userId: input.userId ?? null,
+        username: input.username ?? null,
+        prompt: input.prompt,
+      });
+    } catch (err) {
+      await lease.release();
+      throw err;
+    }
+    this.running.set(jobId, { serverId: input.serverId, controller: new AbortController(), lease });
 
     // Run asynchronously; the caller gets the job id immediately and follows it over WS/REST.
     void this.runBuild({
@@ -168,6 +191,7 @@ export class JobService {
 
   private async runBuild(input: JobSeed): Promise<void> {
     const { hub, logger } = this.deps;
+    const signal = this.running.get(input.jobId)?.controller.signal;
     const emit = this.emitter(input.serverId, input.jobId);
     try {
       await updateJobStatus(input.jobId, 'planning');
@@ -181,6 +205,7 @@ export class JobService {
           emit({ type: 'stage', stage: 'planning', status: 'warning', detail: 'continue target not found; planning fresh' });
         }
       }
+      signal?.throwIfAborted();
       const output = await this.deps.orchestrator.runBuild({
         jobId: input.jobId,
         prompt: input.prompt,
@@ -189,11 +214,14 @@ export class JobService {
         userId: input.userId ?? undefined,
         emit,
         context,
+        signal,
       });
+      signal?.throwIfAborted();
       await saveSpec(input.jobId, output.spec);
       const preview = buildPlanPreview(output.plan);
       await savePlan(input.jobId, output.plan, output.estimate.blocks, output.estimate.materials);
       await savePreview(input.jobId, preview);
+      signal?.throwIfAborted();
 
       const prepared: PreparedJob = {
         ...input,
@@ -218,6 +246,7 @@ export class JobService {
       }
       await this.dispatch(input.serverId, prepared);
     } catch (err) {
+      if (signal?.aborted) return;
       await this.fail(input.jobId, input.serverId, err, input.lease);
     }
   }
@@ -260,14 +289,20 @@ export class JobService {
     }
 
     const jobId = randomUUID();
-    await createJob({
-      id: jobId,
-      serverId: input.serverId,
-      userId: input.userId ?? null,
-      username: input.username ?? null,
-      prompt: input.prompt,
-    });
-    await setJobIntent(jobId, 'modify');
+    try {
+      await createJob({
+        id: jobId,
+        serverId: input.serverId,
+        userId: input.userId ?? null,
+        username: input.username ?? null,
+        prompt: input.prompt,
+      });
+      await setJobIntent(jobId, 'modify');
+    } catch (err) {
+      await lease.release();
+      throw err;
+    }
+    this.running.set(jobId, { serverId: input.serverId, controller: new AbortController(), lease });
 
     const anchor = input.scan?.origin ?? input.region?.min ?? { x: 0, y: 0, z: 0 };
     void this.runEditJob(
@@ -293,6 +328,7 @@ export class JobService {
     source: { scan?: RegionScan; region?: Bounds; palette?: Palette },
   ): Promise<void> {
     const { hub, logger } = this.deps;
+    const signal = this.running.get(seed.jobId)?.controller.signal;
     const emit = this.emitter(seed.serverId, seed.jobId);
     try {
       await updateJobStatus(seed.jobId, 'planning');
@@ -308,6 +344,7 @@ export class JobService {
       }
 
       const ctx = editContextFromScan(scan);
+      signal?.throwIfAborted();
       const out = await this.deps.orchestrator.runEdit({
         jobId: seed.jobId,
         prompt: seed.prompt,
@@ -317,7 +354,9 @@ export class JobService {
         layerSlices: ctx.layerSlices,
         userId: seed.userId ?? undefined,
         emit,
+        signal,
       });
+      signal?.throwIfAborted();
 
       const editPlan: BuildPlan = {
         dsl: 'victus-build-dsl',
@@ -325,13 +364,14 @@ export class JobService {
         meta: { name: 'edit', intent: 'modify', promptHash: hashPrompt(seed.prompt) },
         anchor: scan.origin,
         ...(seed.world ? { world: seed.world } : {}),
-        bounds: scanBounds(scan),
+        bounds: relativeBounds(scan),
         palette: ctx.palette,
         ops: out.ops,
       };
       const estimate = estimateBlocks(editPlan, this.deps.config.behaviour.maxBlocksPerJob);
       await savePlan(seed.jobId, editPlan, estimate.blocks, estimate.materials);
       await savePreview(seed.jobId, buildPlanPreview(editPlan));
+      signal?.throwIfAborted();
 
       const prepared: PreparedJob = { ...seed, plan: editPlan, iterations: 0, scan };
       this.prepared.set(seed.jobId, prepared);
@@ -344,6 +384,8 @@ export class JobService {
         data: { ops: out.ops.length, targets: out.targets, notes: out.notes, costUsd: out.costUsd },
       });
 
+      await updateJobStatus(seed.jobId, 'executing');
+      signal?.throwIfAborted();
       const delivered = hub.sendToServer(seed.serverId, {
         type: 'edit.apply',
         id: seed.jobId,
@@ -360,10 +402,10 @@ export class JobService {
         await this.fail(seed.jobId, seed.serverId, new GatewayError('plugin_offline', 'the game server is not connected'), seed.lease);
         return;
       }
-      await updateJobStatus(seed.jobId, 'executing');
       emit({ type: 'stage', stage: 'executing', status: 'running' });
       logger.info({ jobId: seed.jobId, serverId: seed.serverId, ops: out.ops.length }, 'edit dispatched to plugin');
     } catch (err) {
+      if (signal?.aborted) return;
       await this.fail(seed.jobId, seed.serverId, err, seed.lease);
     }
   }
@@ -374,16 +416,6 @@ export class JobService {
    */
   async requestRegionScan(serverId: string, region: Bounds, palette: Palette | null, world: string): Promise<RegionScan> {
     const requestId = randomUUID();
-    const delivered = this.deps.hub.sendToServer(serverId, {
-      type: 'region.request',
-      id: requestId,
-      world,
-      region,
-      palette,
-    });
-    if (delivered === 0) {
-      throw new GatewayError('plugin_offline', 'the game server is not connected');
-    }
     const timeoutMs = this.deps.config.behaviour.regionScanTimeoutMs;
     return new Promise<RegionScan>((resolve, reject) => {
       const timer = setTimeout(() => {
@@ -393,14 +425,20 @@ export class JobService {
       if (typeof timer.unref === 'function') {
         timer.unref();
       }
-      this.pendingScans.set(requestId, { resolve, reject, timer });
+      this.pendingScans.set(requestId, { serverId, resolve, reject, timer });
+      const delivered = this.deps.hub.sendToServer(serverId, { type: 'region.request', id: requestId, world, region, palette });
+      if (delivered === 0) {
+        clearTimeout(timer);
+        this.pendingScans.delete(requestId);
+        reject(new GatewayError('plugin_offline', 'the game server is not connected'));
+      }
     });
   }
 
-  private onRegionResult(msg: Record<string, unknown>): void {
+  private onRegionResult(serverId: string, msg: Record<string, unknown>): void {
     const id = typeof msg.id === 'string' ? msg.id : '';
     const pending = this.pendingScans.get(id);
-    if (!pending) {
+    if (!pending || pending.serverId !== serverId) {
       return;
     }
     clearTimeout(pending.timer);
@@ -413,7 +451,7 @@ export class JobService {
   }
 
   /** Undo or redo a job's placement on the plugin, on behalf of the job's owner. */
-  async historyAction(jobId: string, action: 'undo' | 'redo'): Promise<{ delivered: number; player: string }> {
+  async historyAction(jobId: string, action: 'undo' | 'redo'): Promise<HistoryResult> {
     const job = await getJob(jobId);
     if (!job) {
       throw badRequest('unknown job');
@@ -421,15 +459,37 @@ export class JobService {
     if (!job.userId) {
       throw badRequest('this job has no owner to undo');
     }
-    const delivered = this.deps.hub.sendToServer(job.serverId, {
-      type: action === 'undo' ? 'history.undo' : 'history.redo',
-      id: randomUUID(),
-      player: job.userId,
+    const requestId = randomUUID();
+    const player = job.userId;
+    return new Promise<HistoryResult>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pendingHistory.delete(requestId);
+        reject(failedJob(`Timed out waiting for the game server to confirm ${action}`));
+      }, this.deps.config.behaviour.regionScanTimeoutMs);
+      timer.unref?.();
+      this.pendingHistory.set(requestId, { serverId: job.serverId, player, resolve, reject, timer });
+      const delivered = this.deps.hub.sendToServer(job.serverId, {
+        type: `history.${action}`, id: requestId, jobId, player, world: job.plan?.world ?? '',
+      });
+      if (delivered === 0) {
+        clearTimeout(timer);
+        this.pendingHistory.delete(requestId);
+        reject(new GatewayError('plugin_offline', 'the game server is not connected'));
+      }
     });
-    if (delivered === 0) {
-      throw new GatewayError('plugin_offline', 'the game server is not connected');
+  }
+
+  private onHistoryResult(serverId: string, msg: Record<string, unknown>): void {
+    const id = typeof msg.id === 'string' ? msg.id : '';
+    const pending = this.pendingHistory.get(id);
+    if (!pending || pending.serverId !== serverId) return;
+    clearTimeout(pending.timer);
+    this.pendingHistory.delete(id);
+    if (msg.ok !== true) {
+      pending.reject(failedJob(typeof msg.error === 'string' ? msg.error : 'History operation failed'));
+      return;
     }
-    return { delivered, player: job.userId };
+    pending.resolve({ delivered: 1, player: pending.player, blocks: typeof msg.blocks === 'number' ? msg.blocks : 0 });
   }
 
   // ------------------------------------------------------------------ approval + dispatch
@@ -451,17 +511,20 @@ export class JobService {
   }
 
   async reject(jobId: string, byUserId: string): Promise<void> {
-    await decideApproval(jobId, byUserId, false);
     const prepared = this.prepared.get(jobId);
-    if (prepared?.lease) {
-      await prepared.lease.release();
-    }
-    this.prepared.delete(jobId);
+    if (!prepared) throw badRequest('job plan is no longer in memory; resubmit');
+    this.running.get(jobId)?.controller.abort();
+    await decideApproval(jobId, byUserId, false);
+    await this.release(jobId);
     this.deps.hub.relayJobEvent(prepared?.serverId ?? '', { type: 'job.rejected', id: jobId });
   }
 
   private async dispatch(serverId: string, prepared: PreparedJob): Promise<void> {
     const { hub, logger } = this.deps;
+    const signal = this.running.get(prepared.jobId)?.controller.signal;
+    signal?.throwIfAborted();
+    await updateJobStatus(prepared.jobId, 'executing');
+    signal?.throwIfAborted();
     const delivered = hub.sendToServer(serverId, {
       type: 'plan.apply',
       id: prepared.jobId,
@@ -475,7 +538,6 @@ export class JobService {
       await this.fail(prepared.jobId, serverId, new GatewayError('plugin_offline', 'the game server is not connected'), prepared.lease);
       return;
     }
-    await updateJobStatus(prepared.jobId, 'executing');
     this.emitter(serverId, prepared.jobId)({ type: 'stage', stage: 'executing', status: 'running' });
     logger.info({ jobId: prepared.jobId, serverId }, 'plan dispatched to plugin');
   }
@@ -485,18 +547,26 @@ export class JobService {
     if (!job) {
       throw badRequest('unknown job');
     }
+    if (['done', 'failed', 'cancelled'].includes(job.status)) {
+      throw badRequest('this job has already finished');
+    }
+    this.running.get(jobId)?.controller.abort();
     this.deps.hub.sendToServer(job.serverId, { type: 'job.cancel', id: jobId });
     await updateJobStatus(jobId, 'cancelled');
-    const prepared = this.prepared.get(jobId);
-    if (prepared?.lease) {
-      await prepared.lease.release();
-    }
-    this.prepared.delete(jobId);
+    await this.release(jobId);
     this.deps.hub.relayJobEvent(job.serverId, { type: 'job.cancelled', id: jobId });
   }
 
   /** Global "stop all jobs" for a server. */
   async stopAll(serverId: string): Promise<void> {
+    for (const [jobId, running] of this.running) {
+      if (running.serverId !== serverId) continue;
+      running.controller.abort();
+      this.deps.hub.sendToServer(serverId, { type: 'job.cancel', id: jobId });
+      await updateJobStatus(jobId, 'cancelled');
+      await this.release(jobId);
+      this.deps.hub.relayJobEvent(serverId, { type: 'job.cancelled', id: jobId });
+    }
     this.deps.hub.sendToServer(serverId, { type: 'stop_all' });
     this.deps.hub.relayJobEvent(serverId, { type: 'jobs.stopped', serverId });
   }
@@ -507,9 +577,13 @@ export class JobService {
     const type = typeof msg.type === 'string' ? msg.type : '';
     const jobId = typeof msg.id === 'string' ? msg.id : '';
     switch (type) {
-      case 'job.accepted':
-        await updateJobStatus(jobId, 'executing').catch(() => undefined);
+      case 'job.accepted': {
+        const job = await getJob(jobId);
+        if (job?.serverId === serverId && !['done', 'failed', 'cancelled'].includes(job.status)) {
+          await updateJobStatus(jobId, 'executing');
+        }
         break;
+      }
       case 'job.progress':
         this.deps.hub.relayJobEvent(serverId, { type: 'job.progress', ...msg });
         break;
@@ -517,9 +591,10 @@ export class JobService {
         await this.onJobResult(serverId, jobId, msg);
         break;
       case 'region.result':
-        this.onRegionResult(msg);
+        this.onRegionResult(serverId, msg);
         break;
       case 'history.result':
+        this.onHistoryResult(serverId, msg);
         this.deps.hub.relayJobEvent(serverId, { type: 'history.result', ...msg });
         break;
       case 'pong':
@@ -534,12 +609,15 @@ export class JobService {
   private async onJobResult(serverId: string, jobId: string, msg: Record<string, unknown>): Promise<void> {
     const status = typeof msg.status === 'string' ? msg.status : 'done';
     const parentId = this.fixParents.get(jobId) ?? jobId;
+    const stored = await getJob(parentId);
+    if (!stored || stored.serverId !== serverId || ['done', 'failed', 'cancelled'].includes(stored.status)) return;
     const prepared = this.prepared.get(parentId);
+    const signal = this.running.get(parentId)?.controller.signal;
 
     if (status === 'failed' || status === 'cancelled') {
       await updateJobStatus(parentId, status === 'failed' ? 'failed' : 'cancelled', typeof msg.error === 'string' ? msg.error : null);
       await this.release(parentId);
-      this.deps.hub.relayJobEvent(serverId, { type: 'job.result', id: parentId, status });
+      this.deps.hub.relayJobEvent(serverId, { type: 'job.result', id: parentId, status, error: msg.error });
       return;
     }
 
@@ -553,12 +631,17 @@ export class JobService {
         this.deps.config.behaviour.autofixIterations > 0 &&
         prepared.iterations < this.deps.config.behaviour.autofixIterations;
       if (canVerify && scan) {
-        const emitted = await this.runCritic(prepared, scan);
-        if (emitted) {
-          return; // a fix job was dispatched; wait for its result
+        try {
+          const emitted = await this.runCritic(prepared, scan);
+          if (emitted) return; // a fix was dispatched, or cancellation stopped verification
+        } catch (err) {
+          // Placement already succeeded. A provider outage during critique must not strand its lease.
+          this.emitter(serverId, parentId)({ type: 'stage', stage: 'verifying', status: 'warning', detail: 'Build placed; automatic verification could not complete.' });
+          this.deps.logger.warn({ err, jobId: parentId }, 'post-build verification failed');
         }
       }
     }
+    if (signal?.aborted) return;
     await updateJobStatus(parentId, 'done');
     await this.release(parentId);
     this.deps.hub.relayJobEvent(serverId, { type: 'job.result', id: parentId, status: 'done' });
@@ -566,6 +649,7 @@ export class JobService {
 
   /** Ask the critic for fix ops; returns true when a fix job was dispatched. */
   private async runCritic(prepared: PreparedJob, scan: RegionScan): Promise<boolean> {
+    const signal = this.running.get(prepared.jobId)?.controller.signal;
     const emit = this.emitter(prepared.serverId, prepared.jobId);
     emit({ type: 'stage', stage: 'verifying', status: 'running', detail: `iteration ${prepared.iterations + 1}` });
     const plan = prepared.plan;
@@ -577,7 +661,9 @@ export class JobService {
       scan,
       prepared.iterations + 1,
       this.deps.config.behaviour.autofixIterations,
+      { userId: prepared.userId ?? undefined, signal },
     );
+    if (signal?.aborted) return true; // cancelled: no fix dispatch or success transition
     await addJobUsage(prepared.jobId, result.usage, costOf(result.usage, this.deps.config.pricing));
     prepared.iterations += 1;
     await setIterations(prepared.jobId, prepared.iterations);
@@ -596,7 +682,7 @@ export class JobService {
       anchor: scan.origin,
       ...(plan.world ? { world: plan.world } : {}),
       palette: plan.palette,
-      bounds: scanBounds(scan),
+      bounds: relativeBounds(scan),
       ops: fixOps as BuildOp[],
     };
     const delivered = this.deps.hub.sendToServer(prepared.serverId, {
@@ -618,10 +704,17 @@ export class JobService {
 
   private async release(jobId: string): Promise<void> {
     const prepared = this.prepared.get(jobId);
-    if (prepared?.lease) {
-      await prepared.lease.release();
-    }
+    const running = this.running.get(jobId);
+    // Remove ownership before awaiting Redis so duplicate terminal messages cannot double-release.
+    this.running.delete(jobId);
     this.prepared.delete(jobId);
+    for (const [fixId, parentId] of this.fixParents) {
+      if (parentId === jobId) this.fixParents.delete(fixId);
+    }
+    const lease = running?.lease ?? prepared?.lease;
+    if (lease) {
+      await lease.release();
+    }
   }
 
   private async fail(jobId: string, serverId: string, err: unknown, lease: ConcurrencyLease | null): Promise<void> {
@@ -632,12 +725,15 @@ export class JobService {
       await lease.release();
     }
     this.prepared.delete(jobId);
+    this.running.delete(jobId);
     this.deps.hub.relayJobEvent(serverId, { type: 'job.result', id: jobId, status: 'failed', error: message });
   }
 
   /** Emit callback: persists the stage, updates the panel, and nudges the plugin. */
   private emitter(serverId: string, jobId: string): EmitFn {
+    const signal = this.running.get(jobId)?.controller.signal;
     return (event: StageEvent) => {
+      if (signal?.aborted) return;
       this.deps.hub.relayJobEvent(serverId, { id: jobId, ...event });
       void appendJobEvent(jobId, 'stage', event.stage, event).catch(() => undefined);
       if (event.stage === 'executing') {

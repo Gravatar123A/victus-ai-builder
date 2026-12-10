@@ -90,9 +90,10 @@ invalidates the old token immediately; re-push the new one to the plugin.
 ## 4. Install the VictusBuilder plugin
 
 **From the panel (recommended):** enable the **AI Builder** feature for the server and click
-**Install / Update** on the server's AI Builder page. The panel writes the jar and a rendered
-`config.yml` (with `gateway.url`, `gateway.token`, `server.id`) through its file API, then restarts
-the server. See [`panel-integration/install-controller.md`](../panel-integration/install-controller.md).
+**AI Developer → AI Builder → Install / update plugin**. The panel requests the jar download and
+writes a rendered `config.yml` (with `gateway.url`, `gateway.token`, `server.id`) through its file API.
+Verify the jar exists in Files, then restart the Paper server yourself to load it. See
+[`panel-integration/install-controller.md`](../panel-integration/install-controller.md).
 
 **Manually:** build or download `VictusBuilder-<version>.jar` into the server's `plugins/`
 directory, start once to generate `plugins/VictusBuilder/config.yml`, then edit it:

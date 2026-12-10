@@ -1,7 +1,7 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { WebSocket } from 'ws';
 import type { Hub, PanelConnection } from './hub.js';
-import { hasBuilderPermission, type PanelClaims } from '../auth/panelAuth.js';
+import { assertServerScope, hasBuilderPermission, type PanelClaims } from '../auth/panelAuth.js';
 import { verifyPanelJwt } from '../auth/panelJwt.js';
 import { logger } from '../logger.js';
 
@@ -31,7 +31,7 @@ async function handle(socket: WebSocket, req: FastifyRequest, deps: PanelSocketD
     socket.close(4001, 'unauthorized');
     return;
   }
-  if (!hasBuilderPermission({ panelUser: claims } as FastifyRequest, 'view')) {
+  if ((!claims.serverId && !claims.isRootAdmin) || !hasBuilderPermission({ panelUser: claims } as FastifyRequest, 'view')) {
     socket.close(4003, 'forbidden');
     return;
   }
@@ -45,6 +45,10 @@ async function handle(socket: WebSocket, req: FastifyRequest, deps: PanelSocketD
     ? ((req.query as Record<string, unknown>).serverId as string)
     : undefined;
   if (initial) {
+    try { assertServerScope(claims, initial); } catch {
+      socket.close(4003, 'forbidden');
+      return;
+    }
     conn.subscriptions.add(initial);
   }
   deps.hub.addPanel(conn);
@@ -60,6 +64,10 @@ async function handle(socket: WebSocket, req: FastifyRequest, deps: PanelSocketD
     const type = typeof message.type === 'string' ? message.type : '';
     const serverId = typeof message.serverId === 'string' ? message.serverId : '';
     if (type === 'subscribe' && serverId) {
+      try { assertServerScope(claims, serverId); } catch {
+        socket.close(4003, 'forbidden');
+        return;
+      }
       conn.subscriptions.add(serverId);
     } else if (type === 'unsubscribe' && serverId) {
       conn.subscriptions.delete(serverId);

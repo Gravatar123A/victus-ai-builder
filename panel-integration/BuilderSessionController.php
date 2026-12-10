@@ -1,22 +1,25 @@
 <?php
 
 /*
- * PANEL DROP-IN — app/Http/Controllers/Api/Client/Servers/BuilderSessionController.php
+ * Victus AI Builder — panel integration.
  *
  * Mints everything the SPA container needs to start: the gateway URL, a short-lived gateway JWT
  * carrying the *mapped* builder permissions, and the location of the self-contained UI bundle.
  *
  * It is mounted under the panel's client API, so it is automatically behind
- * `AuthenticateServerAccess` + `ResourceBelongsToServer` (see routes.ai-builder.php). The DeepSeek
+ * `AuthenticateServerAccess` + `ResourceBelongsToServer` (see routes/api-client.php). The DeepSeek
  * key is never involved here.
  *
- * Permission mapping lives in panel-integration/PermissionMapping.md — keep the two in sync.
+ * Permission mapping: panel `file.*` → builder `view|build|edit|undo|admin`.
  */
 
 namespace Pterodactyl\Http\Controllers\Api\Client\Servers;
 
 use Pterodactyl\Models\Server;
+use Pterodactyl\Services\Builder\BuilderGatewayClient;
 use Pterodactyl\Services\Builder\BuilderGatewayToken;
+use Pterodactyl\Services\Builder\MinecraftBuilderEligibility;
+use Pterodactyl\Services\Extensions\PanelExtensionService;
 use Pterodactyl\Services\Servers\GetUserPermissionsService;
 use Pterodactyl\Http\Controllers\Api\Client\ClientApiController;
 use Pterodactyl\Http\Requests\Api\Client\Servers\GetServerRequest;
@@ -30,14 +33,28 @@ class BuilderSessionController extends ClientApiController
 
     public function __invoke(GetServerRequest $request, Server $server): array
     {
+        abort_unless(MinecraftBuilderEligibility::supports($server)
+            && app(PanelExtensionService::class)->isVisible(PanelExtensionService::AI_BUILDER, $server),
+            403, 'AI Builder is only available for enabled Minecraft servers.');
         $user = $request->user();
         $panelPermissions = $this->permissions->handle($server, $user);
         $isOwnerOrRoot = $user->root_admin || $user->id === $server->owner_id;
-
         $builderPermissions = self::mapPermissions($panelPermissions, (bool) $isOwnerOrRoot);
+        abort_unless(in_array('view', $builderPermissions, true) || $isOwnerOrRoot, 403, 'File read permission is required.');
+
+        // The gateway's `jobs` table has a FK to `servers`, so the row must exist before the first
+        // build. Registering on session open also makes the server visible in the standalone UI list
+        // without waiting for a plugin install.
+        try {
+            BuilderGatewayClient::fromConfig()->ensureServer($server->uuid, $server->name, (string) $server->owner_id);
+        } catch (\Throwable $e) {
+            report($e);
+            abort(503, 'AI Builder gateway is unavailable.');
+        }
 
         $token = BuilderGatewayToken::mint([
             'sub' => (string) $user->id,
+            'serverId' => $server->uuid,
             'username' => $user->username,
             'isRootAdmin' => (bool) $user->root_admin,
             'permissions' => $builderPermissions,

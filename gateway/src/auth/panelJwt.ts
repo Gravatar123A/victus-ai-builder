@@ -65,5 +65,5 @@ export function verifyPanelJwt(
   if (opts.issuer && payload.iss !== opts.issuer) {
     throw new Error('bad issuer');
   }
-  return { sub: payload.sub, username: payload.username, isRootAdmin: payload.isRootAdmin, permissions: payload.permissions };
+  return { sub: payload.sub, serverId: payload.serverId, username: payload.username, isRootAdmin: payload.isRootAdmin, permissions: payload.permissions };
 }

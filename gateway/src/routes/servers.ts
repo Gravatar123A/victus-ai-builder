@@ -37,6 +37,10 @@ export async function registerServerRoutes(app: FastifyInstance, deps: ServerRou
   const requireAdmin = { preHandler: [requireBuilderPermission('admin')] };
 
   app.get('/api/v1/servers', requireView, async (req) => {
+    if (req.panelUser?.serverId) {
+      const server = await getServer(req.panelUser.serverId);
+      return { servers: server ? [server] : [] };
+    }
     const owner = (req.panelUser?.isRootAdmin ? undefined : req.panelUser?.sub) ?? undefined;
     const servers = await listServers(owner);
     return { servers };

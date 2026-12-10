@@ -12,7 +12,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 
 // (1) container import — with the other server container imports:
-import AiBuilderContainer from '@/components/server/ai-builder/AiBuilderContainer';
+import AiBuilderRedirect from '@/components/server/ai-builder/AiBuilderRedirect';
 
 // (2) add to the @hugeicons/core-free-icons import block (it already imports many icons):
 import { MagicWand01Icon } from '@hugeicons/core-free-icons';
@@ -22,8 +22,8 @@ export const serverTabEntry = {
     path: '/ai-builder',
     // Read access maps to the builder `view` permission (see PermissionMapping.md).
     permission: 'file.read',
-    name: 'AI Builder',
-    component: AiBuilderContainer,
+    name: undefined,
+    component: AiBuilderRedirect,
     icon: MagicWand01Icon,
     featureId: 'ai-builder' as const,
     category: 'Automation & AI' as const,

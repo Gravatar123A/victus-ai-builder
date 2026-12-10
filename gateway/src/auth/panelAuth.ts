@@ -1,9 +1,12 @@
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { unauthorized, forbidden } from '../errors.js';
+import { getJob, getLibraryEntry } from '../store/repositories.js';
 
 /** Claims the panel puts in the gateway JWT. Kept minimal — the panel is the source of truth. */
 export interface PanelClaims {
   sub: string; // panel user id
+  /** Session tokens are bound to the server whose egg and permissions the panel checked. */
+  serverId?: string;
   username?: string;
   isRootAdmin?: boolean;
   permissions?: string[];
@@ -25,6 +28,34 @@ export async function requirePanelUser(req: FastifyRequest, _reply: FastifyReply
     req.panelUser = payload;
   } catch {
     throw unauthorized('missing or invalid panel session');
+  }
+  const user = req.panelUser!;
+  if (!user.serverId && !user.isRootAdmin) {
+    throw forbidden('reload AI Builder to obtain a server-scoped panel session');
+  }
+  const params = req.params as { id?: string; jobId?: string; entryId?: string; userId?: string };
+  if (params.id) assertServerScope(user, params.id);
+  if (params.jobId) {
+    const job = await getJob(params.jobId);
+    if (job) assertServerScope(user, job.serverId);
+  }
+  if (params.entryId) {
+    const entry = await getLibraryEntry(params.entryId);
+    if (entry?.serverId) assertServerScope(user, entry.serverId);
+    else if (entry && user.serverId) throw forbidden('this panel session cannot access that library entry');
+  }
+  if (params.userId && params.userId !== user.sub && (user.serverId || !user.isRootAdmin)) {
+    throw forbidden('this panel session cannot access another user');
+  }
+  if (req.routeOptions.url === '/api/v1/servers' && req.method === 'POST') {
+    const id = (req.body as { id?: unknown } | null)?.id;
+    if (typeof id === 'string') assertServerScope(user, id);
+  }
+}
+
+export function assertServerScope(user: PanelClaims, serverId: string): void {
+  if (user.serverId ? user.serverId !== serverId : !user.isRootAdmin) {
+    throw forbidden('this panel session cannot access that server');
   }
 }
 

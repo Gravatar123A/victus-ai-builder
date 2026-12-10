@@ -64,6 +64,15 @@ public final class JobFactory {
                 cfg.limits().replacePolicy());
         ExpansionResult expanded = OpExpander.expand(compiled.ops(), new PaperWorldView(world),
                 plan.palette(), options);
+        if (cfg.execution().requireLoadedChunks()) {
+            for (Map.Entry<Pos, BlockRef> entry : expanded.buffer().orderedEntries()) {
+                Pos p = entry.getKey();
+                if (!world.isChunkLoaded(p.x() >> 4, p.z() >> 4)) {
+                    return new Result.Error("Target chunks are not loaded. Visit the build region in game, "
+                            + "or ask an administrator to enable bounded chunk loading", validation);
+                }
+            }
+        }
 
         String id = requestedId == null || requestedId.isBlank() ? UUID.randomUUID().toString() : requestedId;
         BuildJob job = new BuildJob(id, owner, ownerName, world, prompt,

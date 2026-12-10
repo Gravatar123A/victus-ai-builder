@@ -55,6 +55,7 @@ export class Agents {
       system,
       user,
       thinking: false,
+      maxTokens: 256,
       userId: opts.userId,
       signal: opts.signal,
     });
