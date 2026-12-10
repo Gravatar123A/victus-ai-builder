@@ -331,6 +331,21 @@ paths:
                   server: { $ref: '#/components/schemas/Server' }
                   connected: { type: boolean }
         '404': { $ref: '#/components/responses/NotFound' }
+    put:
+      tags: [servers]
+      parameters: [{ $ref: '#/components/parameters/ServerId' }]
+      summary: Idempotently register/refresh a server without issuing a token (admin).
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: { type: string }
+                ownerUserId: { type: string }
+      responses:
+        '200': { description: OK }
 
   /api/v1/servers/{id}/disabled:
     put:

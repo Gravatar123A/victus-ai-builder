@@ -54,6 +54,22 @@ export async function registerServerRoutes(app: FastifyInstance, deps: ServerRou
     return { server: parsed.data, token };
   });
 
+  // Idempotent registration without issuing a token — the panel calls this when the AI Builder tab
+  // opens, so the server exists before the first build (jobs have a FK to `servers`).
+  app.put('/api/v1/servers/:id', requireAdmin, async (req) => {
+    const { id } = req.params as { id: string };
+    const body = z.object({
+      name: z.string().max(255).optional(),
+      ownerUserId: z.string().max(64).optional(),
+    }).safeParse(req.body ?? {});
+    if (!body.success) {
+      throw badRequest('invalid server body', body.error.issues);
+    }
+    await upsertServer({ id, name: body.data.name, ownerUserId: body.data.ownerUserId });
+    await recordAudit({ actorType: 'panel_user', actorId: req.panelUser?.sub, action: 'server.ensure', serverId: id });
+    return { ok: true };
+  });
+
   app.get('/api/v1/servers/:id', requireView, async (req) => {
     const { id } = req.params as { id: string };
     const server = await getServer(id);

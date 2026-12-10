@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { requirePanelUser, requireBuilderPermission } from '../auth/panelAuth.js';
 import type { JobService } from '../jobs/service.js';
 import type { Hub } from '../ws/hub.js';
-import { getJob, listJobEvents, listJobs, recordAudit } from '../store/repositories.js';
+import { getJob, listJobEvents, listJobs, recordAudit, upsertServer } from '../store/repositories.js';
 import { badRequest, notFound } from '../errors.js';
 
 export interface JobRouteDeps {
@@ -34,6 +34,9 @@ export async function registerJobRoutes(app: FastifyInstance, deps: JobRouteDeps
       throw badRequest('invalid job body', parsed.error.issues);
     }
     const user = req.panelUser!;
+    // Self-heal registration: a panel user can submit before the tab's ensure call (or before the
+    // plugin is installed), and `jobs` has a FK to `servers`.
+    await upsertServer({ id, ownerUserId: user.sub });
     const result = await deps.jobService.submitBuild({
       serverId: id,
       userId: user.sub,
