@@ -19,6 +19,8 @@ const SubmitBody = z.object({
   anchor: Vec3.optional(),
   /** Continue/expand an earlier job: its plan is fed to the planner as context. */
   continueFrom: z.string().optional(),
+  /** AI provider id (openrouter or regolo). Defaults to openrouter. */
+  provider: z.string().trim().max(32).optional(),
 });
 
 /** Job submission, inspection, approval and control. */
@@ -49,6 +51,7 @@ export async function registerJobRoutes(app: FastifyInstance, deps: JobRouteDeps
       world: parsed.data.world,
       anchor: parsed.data.anchor,
       continueFrom: parsed.data.continueFrom ?? null,
+      provider: parsed.data.provider,
       rateKey: `user:${user.sub}`,
     });
     await recordAudit({ actorType: 'panel_user', actorId: user.sub, action: 'job.submit', serverId: id, jobId: result.jobId });

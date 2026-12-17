@@ -4,6 +4,7 @@ import { useApp } from '../../state/app';
 import { ACTIVE_STATUSES, useGatewayConfig, useJob, useJobs, useStageTimeline } from '../../api/hooks';
 import type { Bounds } from '../../api/types';
 import { Button, Card, Field, Input, SectionTitle, Select, StatusPill, Textarea } from '../../components/ui';
+import { ProviderSelect, useProvider } from '../../components/ProviderSelect';
 import { StageTimeline } from '../pipeline/StageTimeline';
 import { Preview3D } from '../preview/Preview3D';
 import { RegionPicker } from '../preview/RegionPicker';
@@ -28,6 +29,7 @@ export function BuildTab(): JSX.Element {
   const [continueFrom, setContinueFrom] = useState('');
   const [activeJobId, setActiveJobId] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [provider, setProvider] = useProvider();
 
   const job = useJob(activeJobId);
   const { stages, progress } = useStageTimeline(activeJobId);
@@ -45,7 +47,7 @@ export function BuildTab(): JSX.Element {
     setSubmitting(true);
     try {
       const anchor = bounds ? { x: bounds.min.x, y: bounds.min.y, z: bounds.min.z } : undefined;
-      const res = await api.submitBuild(serverId, { prompt: prompt.trim(), world: world || undefined, anchor, continueFrom: continueFrom || undefined });
+      const res = await api.submitBuild(serverId, { prompt: prompt.trim(), world: world || undefined, anchor, continueFrom: continueFrom || undefined, provider });
       setActiveJobId(res.jobId);
       toast('success', 'Build queued', continueFrom ? 'Continuing the selected build.' : 'Watch the pipeline stream below.');
     } catch (err) {
@@ -86,6 +88,7 @@ export function BuildTab(): JSX.Element {
                 </button>
               ))}
             </div>
+            <ProviderSelect config={config.data} value={provider} onChange={setProvider} />
             <div className="grid grid-cols-2 gap-3">
               <Field label="World" hint="optional">
                 <Input value={world} onChange={(e) => setWorld(e.target.value)} placeholder="world" />

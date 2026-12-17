@@ -31,12 +31,19 @@ import {
 } from '../store/repositories.js';
 import { badRequest, failedJob, quotaExceeded, GatewayError } from '../errors.js';
 
+export interface JobProviderRuntime {
+  agents: Agents;
+  orchestrator: Orchestrator;
+}
+
 export interface JobServiceDeps {
   config: Config;
   orchestrator: Orchestrator;
   agents: Agents;
   hub: Hub;
   logger: Logger;
+  /** Selectable AI providers (openrouter, regolo). Defaults to the primary orchestrator/agents. */
+  providers?: Record<string, JobProviderRuntime>;
 }
 
 interface JobSeed {
@@ -50,6 +57,7 @@ interface JobSeed {
   lease: ConcurrencyLease | null;
   parentId: string | null;
   kind: 'build' | 'edit';
+  provider: string;
 }
 
 interface PreparedJob extends JobSeed {
@@ -98,6 +106,8 @@ export interface EditSubmitInput {
   palette?: Palette;
   /** A scan the caller already has (e.g. captured from a previous job). */
   scan?: RegionScan;
+  /** AI provider id (openrouter or regolo). Defaults to openrouter. */
+  provider?: string;
   rateKey: string;
 }
 
@@ -128,12 +138,15 @@ export class JobService {
     anchor?: Vec3;
     /** Continue/expand an earlier build: its plan is fed to the planner as context. */
     continueFrom?: string | null;
+    /** AI provider id (openrouter or regolo). Defaults to openrouter. */
+    provider?: string;
     rateKey: string;
   }): Promise<SubmitResult> {
     const { config } = this.deps;
     if (!input.prompt?.trim()) {
       throw badRequest('prompt is required');
     }
+    const provider = this.runtime(input.provider).id;
     const rate = await checkRate(input.rateKey, config.quotas.rateLimitRpm);
     if (!rate.allowed) {
       throw quotaExceeded('rate limit exceeded; slow down', { resetSeconds: rate.resetSeconds });
@@ -184,6 +197,7 @@ export class JobService {
       lease,
       parentId: input.continueFrom ?? null,
       kind: 'build',
+      provider,
     });
 
     return { jobId, accepted: true };
@@ -206,7 +220,7 @@ export class JobService {
         }
       }
       signal?.throwIfAborted();
-      const output = await this.deps.orchestrator.runBuild({
+      const output = await this.runtime(input.provider).orchestrator.runBuild({
         jobId: input.jobId,
         prompt: input.prompt,
         anchor: input.anchor,
@@ -266,6 +280,7 @@ export class JobService {
     if (!input.scan && !input.region) {
       throw badRequest('region (or a pre-fetched scan) is required');
     }
+    const provider = this.runtime(input.provider).id;
     const rate = await checkRate(input.rateKey, config.quotas.rateLimitRpm);
     if (!rate.allowed) {
       throw quotaExceeded('rate limit exceeded; slow down', { resetSeconds: rate.resetSeconds });
@@ -317,6 +332,7 @@ export class JobService {
         lease,
         parentId: null,
         kind: 'edit',
+        provider,
       },
       { scan: input.scan, region: input.region, palette: input.palette },
     );
@@ -345,7 +361,7 @@ export class JobService {
 
       const ctx = editContextFromScan(scan);
       signal?.throwIfAborted();
-      const out = await this.deps.orchestrator.runEdit({
+      const out = await this.runtime(seed.provider).orchestrator.runEdit({
         jobId: seed.jobId,
         prompt: seed.prompt,
         region: ctx.region,
@@ -654,7 +670,7 @@ export class JobService {
     emit({ type: 'stage', stage: 'verifying', status: 'running', detail: `iteration ${prepared.iterations + 1}` });
     const plan = prepared.plan;
     const bounds = relativeBounds(scan);
-    const result = await this.deps.agents.critique(
+    const result = await this.runtime(prepared.provider).agents.critique(
       bounds,
       plan.palette ?? { entries: [] },
       scan.overhangs,
@@ -700,6 +716,16 @@ export class JobService {
     }
     emit({ type: 'stage', stage: 'verifying', status: 'info', detail: `${fixOps.length} fix op(s) dispatched` });
     return true;
+  }
+
+  private runtime(provider?: string | null): { id: string; agents: Agents; orchestrator: Orchestrator } {
+    const id = (provider || 'openrouter').trim().toLowerCase();
+    const configured = this.deps.providers?.[id];
+    if (configured) return { id, ...configured };
+    if (id === 'openrouter') {
+      return { id, agents: this.deps.agents, orchestrator: this.deps.orchestrator };
+    }
+    throw badRequest(`AI provider "${id}" is not configured`);
   }
 
   private async release(jobId: string): Promise<void> {

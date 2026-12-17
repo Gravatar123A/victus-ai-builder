@@ -157,6 +157,13 @@ export interface LibraryEntry {
   createdAt: string;
 }
 
+export interface GatewayProvider {
+  id: string;
+  label: string;
+  builderModel: string;
+  plannerModel: string;
+}
+
 export interface GatewayConfig {
   ai: {
     builderModel: string;
@@ -164,6 +171,10 @@ export interface GatewayConfig {
     thinking: string;
     reasoningEffort: string;
     supportedModels: string[];
+  };
+  providers?: {
+    default: string;
+    available: GatewayProvider[];
   };
   behaviour: {
     maxBlocksPerJob: number;
@@ -186,6 +197,7 @@ export interface GatewayConfig {
   generators: string[];
   dslVersion: string;
   deepseekBaseUrl: string;
+  regoloBaseUrl?: string | null;
 }
 
 export interface JobEvent {
@@ -253,6 +265,7 @@ export interface EditRequest {
   world?: string;
   region: Bounds;
   palette?: { entries: PaletteEntry[] };
+  provider?: string;
 }
 
 export interface HistoryActionResult {

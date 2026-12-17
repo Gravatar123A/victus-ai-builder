@@ -83,14 +83,38 @@ export function SettingsTab(): JSX.Element {
               <Spinner className="h-5 w-5 text-accent" />
             </div>
           ) : config.data ? (
-            <dl className="grid grid-cols-2 gap-3">
-              <Info label="Builder model" value={config.data.ai.builderModel} />
-              <Info label="Planner model" value={config.data.ai.plannerModel} />
-              <Info label="Thinking" value={config.data.ai.thinking} />
-              <Info label="Reasoning effort" value={config.data.ai.reasoningEffort} />
-              <Info label="DeepSeek base URL" value={config.data.deepseekBaseUrl} mono wide />
-              <Info label="DSL version" value={config.data.dslVersion} />
-            </dl>
+            <div className="space-y-3">
+              <dl className="grid grid-cols-2 gap-3">
+                <Info label="Builder model" value={config.data.ai.builderModel} />
+                <Info label="Planner model" value={config.data.ai.plannerModel} />
+                <Info label="Thinking" value={config.data.ai.thinking} />
+                <Info label="Reasoning effort" value={config.data.ai.reasoningEffort} />
+                <Info label="DeepSeek base URL" value={config.data.deepseekBaseUrl} mono wide />
+                {config.data.regoloBaseUrl && <Info label="Regolo base URL" value={config.data.regoloBaseUrl} mono wide />}
+                <Info label="DSL version" value={config.data.dslVersion} />
+              </dl>
+              {config.data.providers && config.data.providers.available.length > 0 && (
+                <div>
+                  <p className="mb-1.5 text-[10px] uppercase tracking-wide text-content-muted">Selectable providers</p>
+                  <ul className="space-y-1.5">
+                    {config.data.providers.available.map((p) => (
+                      <li key={p.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line bg-bg-muted/40 px-2.5 py-2 text-xs">
+                        <span className="font-medium">
+                          {p.label}
+                          {p.id === config.data?.providers?.default && <span className="ml-1.5 text-[10px] text-content-muted">(default)</span>}
+                        </span>
+                        <span className="font-mono text-[11px] text-content-muted">
+                          {p.builderModel} / {p.plannerModel}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                  <p className="mt-1.5 text-[10px] text-content-muted">
+                    Pick the provider in the Build or Edit tab before submitting; jobs use it for planning, building and verification.
+                  </p>
+                </div>
+              )}
+            </div>
           ) : (
             <p className="text-xs text-red-300">{config.error ?? 'Could not load gateway config.'}</p>
           )}

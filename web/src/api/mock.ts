@@ -87,19 +87,27 @@ export class MockApi implements Api {
   }
   async getGatewayConfig(): Promise<GatewayConfig> {
     return {
-      ai: { builderModel: 'deepseek-flash', plannerModel: 'deepseek-v4-pro', thinking: 'auto', reasoningEffort: 'high', supportedModels: ['deepseek-flash', 'deepseek-v4-pro'] },
+      ai: { builderModel: 'deepseek/deepseek-v4.1-flash', plannerModel: 'deepseek/deepseek-v4.1-flash', thinking: 'auto', reasoningEffort: 'high', supportedModels: ['deepseek/deepseek-v4.1-flash', 'deepseek-v4.1-flash'] },
+      providers: {
+        default: 'openrouter',
+        available: [
+          { id: 'openrouter', label: 'OpenRouter', builderModel: 'deepseek/deepseek-v4.1-flash', plannerModel: 'deepseek/deepseek-v4.1-flash' },
+          { id: 'regolo', label: 'Regolo AI', builderModel: 'deepseek-v4.1-flash', plannerModel: 'deepseek-v4.1-flash' },
+        ],
+      },
       behaviour: { maxBlocksPerJob: 2_000_000, maxHeight: 384, worldMinY: -64, worldMaxY: 320, sectionConcurrency: 4, autofixIterations: 2, adminApprovalAboveBlocks: 250_000 },
       quotas: { monthlyTokensPerUser: 2_000_000, monthlyTokensPerServer: 50_000_000, monthlyCostUsd: 200, rateLimitRpm: 60, maxConcurrentPerServer: 1, maxConcurrentGlobal: 8 },
       pricing: { inputPerM: 0.28, outputPerM: 0.42, cacheHitPerM: 0.028 },
       generators: ['box', 'sphere', 'cylinder', 'hollow_box', 'rect_walls', 'floor', 'gable_roof', 'hip_roof', 'window_row', 'doorway', 'staircase', 'pillar_row', 'arch', 'tree', 'path', 'bridge', 'tower', 'courtyard'],
       dslVersion: '1.0',
-      deepseekBaseUrl: 'https://api.deepseek.com',
+      deepseekBaseUrl: 'https://openrouter.ai/api/v1',
+      regoloBaseUrl: 'https://api.regolo.ai/v1',
     };
   }
 
   // ---------------------------------------------------------------- jobs
 
-  async submitBuild(id: string, body: { prompt: string; world?: string; anchor?: Vec3; continueFrom?: string }): Promise<{ jobId: string; accepted: boolean }> {
+  async submitBuild(id: string, body: { prompt: string; world?: string; anchor?: Vec3; continueFrom?: string; provider?: string }): Promise<{ jobId: string; accepted: boolean }> {
     const jobId = uuid();
     const job: Job = {
       id: jobId,

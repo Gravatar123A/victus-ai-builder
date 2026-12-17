@@ -12,6 +12,13 @@ const EnvSchema = z.object({
   DEEPSEEK_THINKING: z.enum(['auto', 'enabled', 'disabled']).default('auto'),
   DEEPSEEK_REASONING_EFFORT: z.enum(['low', 'high', 'max']).default('high'),
 
+  // Optional second DeepSeek provider (Regolo). When REGOLO_API_KEY is set, users can pick it
+  // per job as a fallback for OpenRouter.
+  REGOLO_API_KEY: z.string().optional(),
+  REGOLO_BASE_URL: z.string().url().default('https://api.regolo.ai/v1'),
+  REGOLO_BUILDER_MODEL: z.string().default('deepseek-v4.1-flash'),
+  REGOLO_PLANNER_MODEL: z.string().default('deepseek-v4.1-flash'),
+
   DATABASE_URL: z.string().min(1),
   REDIS_URL: z.string().min(1),
 
@@ -69,6 +76,12 @@ function buildConfig(env: NodeJS.ProcessEnv) {
       plannerModel: e.DEEPSEEK_PLANNER_MODEL,
       thinking: e.DEEPSEEK_THINKING,
       reasoningEffort: e.DEEPSEEK_REASONING_EFFORT,
+    },
+    regolo: {
+      apiKey: (e.REGOLO_API_KEY ?? '').trim(),
+      baseUrl: e.REGOLO_BASE_URL.replace(/\/+$/, ''),
+      builderModel: e.REGOLO_BUILDER_MODEL,
+      plannerModel: e.REGOLO_PLANNER_MODEL,
     },
     databaseUrl: e.DATABASE_URL,
     redisUrl: e.REDIS_URL,

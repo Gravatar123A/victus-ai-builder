@@ -14,13 +14,39 @@ export interface ConfigRouteDeps {
 export async function registerConfigRoutes(app: FastifyInstance, deps: ConfigRouteDeps): Promise<void> {
   app.get('/api/v1/gateway/config', { preHandler: [requirePanelUser] }, async () => {
     const c = deps.config;
+    const regoloConfigured = Boolean(c.regolo?.apiKey);
     return {
       ai: {
         builderModel: c.deepseek.builderModel,
         plannerModel: c.deepseek.plannerModel,
         thinking: c.deepseek.thinking,
         reasoningEffort: c.deepseek.reasoningEffort,
-        supportedModels: [c.deepseek.builderModel, c.deepseek.plannerModel],
+        supportedModels: [
+          c.deepseek.builderModel,
+          c.deepseek.plannerModel,
+          ...(regoloConfigured ? [c.regolo.builderModel, c.regolo.plannerModel] : []),
+        ],
+      },
+      providers: {
+        default: 'openrouter',
+        available: [
+          {
+            id: 'openrouter',
+            label: 'OpenRouter',
+            builderModel: c.deepseek.builderModel,
+            plannerModel: c.deepseek.plannerModel,
+          },
+          ...(regoloConfigured
+            ? [
+                {
+                  id: 'regolo',
+                  label: 'Regolo AI',
+                  builderModel: c.regolo.builderModel,
+                  plannerModel: c.regolo.plannerModel,
+                },
+              ]
+            : []),
+        ],
       },
       behaviour: c.behaviour,
       quotas: {
@@ -34,8 +60,9 @@ export async function registerConfigRoutes(app: FastifyInstance, deps: ConfigRou
       pricing: c.pricing,
       generators: KNOWN_GENERATORS,
       dslVersion: '1.0',
-      // The DeepSeek base URL is safe to reveal; the key never is.
+      // The DeepSeek base URLs are safe to reveal; the keys never are.
       deepseekBaseUrl: c.deepseek.baseUrl,
+      regoloBaseUrl: regoloConfigured ? c.regolo.baseUrl : null,
     };
   });
 }

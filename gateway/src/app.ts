@@ -28,12 +28,18 @@ export interface BuildAppOptions {
   ai?: AiClient;
 }
 
+export interface ProviderRuntime {
+  agents: Agents;
+  orchestrator: Orchestrator;
+}
+
 export interface AppBundle {
   app: FastifyInstance;
   hub: Hub;
   jobService: JobService;
   orchestrator: Orchestrator;
   agents: Agents;
+  providers: Record<string, ProviderRuntime>;
 }
 
 /** Wire the whole gateway: plugins, services, sockets and routes. */
@@ -64,28 +70,32 @@ export async function buildApp(options: BuildAppOptions): Promise<AppBundle> {
       logger,
     });
   const prompts = new PromptLibrary(PromptLibrary.defaultDir());
-  const agents = new Agents({
-    ai,
-    prompts,
-    models: { builder: config.deepseek.builderModel, planner: config.deepseek.plannerModel },
-    logger,
-  });
-  const orchestrator = new Orchestrator({
-    agents,
-    pricing: config.pricing,
-    logger,
-    limits: {
-      maxBlocksPerJob: config.behaviour.maxBlocksPerJob,
-      maxHeight: 384,
-      worldMinY: -64,
-      worldMaxY: 320,
-      sectionConcurrency: 4,
-      autofixIterations: config.behaviour.autofixIterations,
-      adminApprovalAboveBlocks: config.behaviour.adminApprovalAboveBlocks,
-    },
-  });
+  const limits = {
+    maxBlocksPerJob: config.behaviour.maxBlocksPerJob,
+    maxHeight: 384,
+    worldMinY: -64,
+    worldMaxY: 320,
+    sectionConcurrency: 4,
+    autofixIterations: config.behaviour.autofixIterations,
+    adminApprovalAboveBlocks: config.behaviour.adminApprovalAboveBlocks,
+  };
+  const runtimeFor = (client: AiClient, models: { builder: string; planner: string }): ProviderRuntime => {
+    const runtimeAgents = new Agents({ ai: client, prompts, models, logger });
+    const runtimeOrchestrator = new Orchestrator({ agents: runtimeAgents, pricing: config.pricing, logger, limits });
+    return { agents: runtimeAgents, orchestrator: runtimeOrchestrator };
+  };
+  const openrouter = runtimeFor(ai, { builder: config.deepseek.builderModel, planner: config.deepseek.plannerModel });
+  const providers: Record<string, ProviderRuntime> = { openrouter };
+  if (config.regolo?.apiKey) {
+    providers.regolo = runtimeFor(
+      new DeepSeekClient({ apiKey: config.regolo.apiKey, baseUrl: config.regolo.baseUrl, logger }),
+      { builder: config.regolo.builderModel, planner: config.regolo.plannerModel },
+    );
+  }
+  const agents = openrouter.agents;
+  const orchestrator = openrouter.orchestrator;
   const hub = new Hub(logger);
-  const jobService = new JobService({ config, orchestrator, agents, hub, logger });
+  const jobService = new JobService({ config, orchestrator, agents, providers, hub, logger });
 
   app.setErrorHandler((err, req, reply) => {
     if (err instanceof GatewayError) {
@@ -114,5 +124,5 @@ export async function buildApp(options: BuildAppOptions): Promise<AppBundle> {
   await registerServerSocket(app, { hub, jobService });
   await registerPanelSocket(app, { hub, panelJwtSecret: config.secrets.panelJwt });
 
-  return { app, hub, jobService, orchestrator, agents };
+  return { app, hub, jobService, orchestrator, agents, providers };
 }

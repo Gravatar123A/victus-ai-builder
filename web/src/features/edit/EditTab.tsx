@@ -4,6 +4,7 @@ import { useApp } from '../../state/app';
 import { useGatewayConfig, useJob, useJobs, useLibrary, useStageTimeline } from '../../api/hooks';
 import type { Bounds, BuildPlan, PlanPreview, RegionScan } from '../../api/types';
 import { Button, Card, EmptyState, Field, Input, SectionTitle, Select, Spinner, StatusPill, Textarea } from '../../components/ui';
+import { ProviderSelect, useProvider } from '../../components/ProviderSelect';
 import { StageTimeline } from '../pipeline/StageTimeline';
 import { Preview3D, type HighlightLayer } from '../preview/Preview3D';
 import { RegionPicker } from '../preview/RegionPicker';
@@ -46,6 +47,7 @@ function TargetedEdit(): JSX.Element {
   const [scanning, setScanning] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [activeJobId, setActiveJobId] = useState<string | null>(null);
+  const [provider, setProvider] = useProvider();
 
   const job = useJob(activeJobId);
   const { stages, progress } = useStageTimeline(activeJobId);
@@ -77,7 +79,7 @@ function TargetedEdit(): JSX.Element {
       const palette = scan
         ? { entries: scan.palette.filter((p) => p.key !== '_air' && p.block !== 'minecraft:air').map((p) => ({ id: p.key, block: p.block })) }
         : undefined;
-      const res = await api.submitEdit(serverId, { prompt: prompt.trim(), world: world || undefined, region: bounds, palette });
+      const res = await api.submitEdit(serverId, { prompt: prompt.trim(), world: world || undefined, region: bounds, palette, provider });
       setActiveJobId(res.jobId);
       toast('success', 'Edit queued', 'The gateway scans the region, plans the diff and dispatches it.');
     } catch (err) {
@@ -106,6 +108,7 @@ function TargetedEdit(): JSX.Element {
                 if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') void submit();
               }}
             />
+            <ProviderSelect config={config.data} value={provider} onChange={setProvider} />
             <div className="grid grid-cols-2 gap-3">
               <Field label="World" hint="optional">
                 <Input value={world} onChange={(e) => setWorld(e.target.value)} placeholder="world" />

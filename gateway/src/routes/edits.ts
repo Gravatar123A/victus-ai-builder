@@ -32,6 +32,8 @@ const EditBody = z.object({
   world: z.string().optional(),
   region: BoundsZ,
   palette: PaletteZ.optional(),
+  /** AI provider id (openrouter or regolo). Defaults to openrouter. */
+  provider: z.string().trim().max(32).optional(),
 });
 
 /**
@@ -76,6 +78,7 @@ export async function registerEditRoutes(app: FastifyInstance, deps: EditRouteDe
       world: parsed.data.world,
       region: parsed.data.region as Bounds,
       palette: parsed.data.palette as Palette | undefined,
+      provider: parsed.data.provider,
       rateKey: `user:${user.sub}`,
     });
     await recordAudit({ actorType: 'panel_user', actorId: user.sub, action: 'job.edit', serverId: id, jobId: result.jobId });

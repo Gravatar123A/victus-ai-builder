@@ -80,7 +80,7 @@ export interface Api {
   reloadServerConfig(id: string): Promise<{ delivered: number }>;
   getGatewayConfig(): Promise<GatewayConfig>;
 
-  submitBuild(id: string, body: { prompt: string; world?: string; anchor?: Vec3; continueFrom?: string }): Promise<{ jobId: string; accepted: boolean }>;
+  submitBuild(id: string, body: { prompt: string; world?: string; anchor?: Vec3; continueFrom?: string; provider?: string }): Promise<{ jobId: string; accepted: boolean }>;
   listJobs(id: string, limit?: number): Promise<JobSummary[]>;
   getJob(jobId: string): Promise<Job>;
   getJobEvents(jobId: string, after?: number): Promise<JobEvent[]>;
@@ -178,7 +178,7 @@ export class GatewayClient implements Api {
     return this.request('GET', '/api/v1/gateway/config');
   }
 
-  submitBuild(id: string, body: { prompt: string; world?: string; anchor?: Vec3; continueFrom?: string }): Promise<{ jobId: string; accepted: boolean }> {
+  submitBuild(id: string, body: { prompt: string; world?: string; anchor?: Vec3; continueFrom?: string; provider?: string }): Promise<{ jobId: string; accepted: boolean }> {
     return this.request('POST', `/api/v1/servers/${id}/jobs`, body);
   }
 

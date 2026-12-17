@@ -77,6 +77,11 @@ services:
       DEEPSEEK_PLANNER_MODEL: ${DEEPSEEK_PLANNER_MODEL:-deepseek-v4-pro}
       DEEPSEEK_THINKING: ${DEEPSEEK_THINKING:-auto}
       DEEPSEEK_REASONING_EFFORT: ${DEEPSEEK_REASONING_EFFORT:-high}
+      # --- optional second DeepSeek provider (Regolo); empty key disables it ---
+      REGOLO_API_KEY: ${REGOLO_API_KEY:-}
+      REGOLO_BASE_URL: ${REGOLO_BASE_URL:-https://api.regolo.ai/v1}
+      REGOLO_BUILDER_MODEL: ${REGOLO_BUILDER_MODEL:-deepseek-v4.1-flash}
+      REGOLO_PLANNER_MODEL: ${REGOLO_PLANNER_MODEL:-deepseek-v4.1-flash}
       # --- storage ---
       DATABASE_URL: postgres://victus:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/victus_ai
       REDIS_URL: redis://redis:6379
